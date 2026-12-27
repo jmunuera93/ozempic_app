@@ -93,13 +93,13 @@ async function route() {
   if (!session) return login();
   const v = location.hash.slice(1) || 'hoy';
   const tabs = ['hoy','semana','diario','compra','progreso'];
-  const on = tabs.includes(v) ? v : v.startsWith('dia=') ? 'semana' : 'progreso';
+  const on = tabs.includes(v) ? v : /^(dia|semana)=/.test(v) ? 'semana' : 'progreso';
   $('#n').hidden = false;
   $('#n').innerHTML = tabs.map(t => `<a href="#${t}" class="${t === on ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</a>`).join('');
   if (v === 'catalogo') return catalogo().catch(fail);
   if (v === 'perfil') return perfil().catch(fail);
   if (v === 'hoy') return dia(iso(new Date())).catch(fail);
-  if (v === 'semana') return semana().catch(fail);
+  if (v.startsWith('semana')) return semana(v === 'semana=1' ? 1 : 0).catch(fail);
   if (v.startsWith('dia=')) return dia(v.slice(4)).catch(fail);
   const fase = {hoy: 4, semana: 4, diario: 5, compra: 6, progreso: 5}[on];
   main(`<h1>${on[0].toUpperCase() + on.slice(1)}</h1><p class="muted">Llegará en la fase ${fase}.</p>${on === 'progreso' ? '<a class="btn" href="#catalogo">Catálogo</a><a class="btn" href="#perfil">Perfil</a>' : ''}`);
