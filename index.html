@@ -1,0 +1,21 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Menús</title><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon.png">
+<style>
+:root{color-scheme:light dark;--bg:#F2F4EF;--card:#fff;--text:#17201B;--muted:#56605A;--green:#1F6B4F;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#111714;--card:#1b241f;--text:#e8ede9;--muted:#9caaa1;--green:#63c29b;--on:#0c1a13}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:calc(24px + env(safe-area-inset-top)) 18px 100px;display:flex;flex-direction:column;gap:10px}
+h1{margin:0;font-size:27px}small,.muted{color:var(--muted)}
+.card{background:var(--card);border-radius:14px;padding:12px 14px}summary{font-weight:600}
+input,button,.btn{font:inherit;min-height:46px;border-radius:12px;padding:0 14px}
+input{width:100%;background:var(--card);color:var(--text);border:1px solid var(--muted)}
+input[type=checkbox]{width:22px;min-height:22px;vertical-align:middle}
+button,.btn{border:0;background:var(--green);color:var(--on);font-weight:600;display:flex;align-items:center;justify-content:center}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);padding-bottom:env(safe-area-inset-bottom)}
+nav a{flex:1;min-height:56px;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--muted);text-decoration:none;border-top:3px solid transparent}
+nav a.on{color:var(--green);border-color:var(--green);font-weight:700}
+</style></head><body><main id="m"></main><nav id="n" hidden></nav>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="app.js"></script></body></html>
