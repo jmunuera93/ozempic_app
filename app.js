@@ -4,6 +4,11 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 const main = h => $('#m').innerHTML = h;
 const ok = ({data, error}) => { if (error) throw error; return data; };
 const fail = e => alert('No se ha podido completar: ' + e.message);
+const NAV = {hoy:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.500 19 5"/>',
+  semana:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  diario:'<path d="M5 4a2 2 0 0 1 2-2h12v18H7a2 2 0 0 0-2 2zM9 7h6M9 11h6"/>',
+  compra:'<path d="M5 8h14l-1 13H6zM9 8V6a3 3 0 0 1 6 0v2"/>',
+  progreso:'<path d="M4 20h16M6 16l4-5 4 3 5-8"/>'};
 const TIPOS = ['desayuno','media_manana','comida','merienda','cena'];
 const label = t => t === 'media_manana' ? 'media mañana' : t;
 const norm = s => s.trim().toLowerCase();
@@ -95,7 +100,7 @@ async function route() {
   const tabs = ['hoy','semana','diario','compra','progreso'];
   const on = tabs.includes(v) ? v : /^(dia|semana)=/.test(v) ? 'semana' : 'progreso';
   $('#n').hidden = false;
-  $('#n').innerHTML = tabs.map(t => `<a href="#${t}" class="${t === on ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</a>`).join('');
+  $('#n').innerHTML = tabs.map(t => `<a href="#${t}" class="${t === on ? 'on' : ''}"><svg viewBox="0 0 24 24">${NAV[t]}</svg>${t[0].toUpperCase() + t.slice(1)}</a>`).join('');
   if (v === 'catalogo') return catalogo().catch(fail);
   if (v === 'perfil') return perfil().catch(fail);
   if (v === 'hoy') return dia(iso(new Date())).catch(fail);
