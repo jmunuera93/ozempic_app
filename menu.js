@@ -30,15 +30,33 @@ async function semana(sem = 0) {
     } catch (e) { fail(e); }
     redo();
   });
-  $('#g').onclick = async e => {
-    if (hay && !confirm('Se sustituirá el menú y se borrarán los cambios de los dos (las comidas libres se mantienen). ¿Seguir?')) return;
+  $('#g').onclick = () => {
     if (!list.length) return alert('El catálogo está vacío.');
+    const prop = generar(list, F).map(i => libre(i.fecha, i.tipo) ? {...i, meal_id: null, libre: true} : i);
+    propuesta(sem, F, list, prop, hay, semanaId);
+  };
+}
+
+function propuesta(sem, F, list, prop, hay, semanaId) {
+  const vale = (m, t) => m.tipos_comida.includes(t) || (t === 'media_manana' && m.tipos_comida.includes('merienda'));
+  main(`<h1>Propuesta</h1><small>Cambia lo que quieras. No se guarda hasta que aceptes.</small>${F.map(f => `<div class="card"><b style="text-transform:capitalize">${bonita(f)}</b>${prop.map((i, n) => i.fecha !== f ? '' :
+    `<label style="display:block;margin-top:10px"><small>${ICONOS[i.tipo]} ${label(i.tipo)}</small><select data-n="${n}" style="margin-top:2px"><option value="">Libre</option>${list.filter(m => vale(m, i.tipo)).map(m => `<option value="${m.id}" ${m.id === i.meal_id ? 'selected' : ''}>${esc(m.nombre)}</option>`).join('')}</select></label>`).join('')}</div>`).join('')}<button id="ac">Aceptar menú</button><button class="sec" id="otra">Otra propuesta</button><button class="sec" id="no">Cancelar</button>`);
+  scrollTo(0, 0);
+  document.querySelectorAll('[data-n]').forEach(s => s.onchange = () => { const i = prop[s.dataset.n]; i.meal_id = s.value || null; i.libre = !s.value; });
+  $('#no').onclick = () => semana(sem).catch(fail);
+  $('#otra').onclick = () => {
+    const nueva = generar(list, F).map((x, n) => prop[n].libre ? prop[n] : x);
+    propuesta(sem, F, list, nueva, hay, semanaId);
+  };
+  $('#ac').onclick = async e => {
+    if (hay && !confirm('Se sustituirá el menú guardado y se borrarán los cambios individuales de esa semana. ¿Seguir?')) return;
     e.target.disabled = true;
     try {
       const w = await semanaId();
-      ok(await db.from('menu_items').delete().eq('menu_id', w).eq('fuera_de_casa', false));
-      ok(await db.from('menu_items').insert(generar(list, F).filter(i => !libre(i.fecha, i.tipo)).map(i => ({...i, menu_id: w}))));
-      location.hash = 'dia=' + F[0];
+      ok(await db.from('menu_items').delete().eq('menu_id', w));
+      ok(await db.from('menu_items').insert(prop.map(({fecha, tipo, meal_id, libre}) => ({menu_id: w, fecha, tipo, meal_id, fuera_de_casa: !!libre}))));
+      await semana(sem);
+      alert('Menú guardado');
     } catch (err) { fail(err); e.target.disabled = false; }
   };
 }
@@ -49,7 +67,7 @@ async function dia(f, quien) {
   const p = people.find(x => x.id === (quien || id));
   const sport = !!ok(await db.from('sport_days').select('fecha').eq('user_id', p.id).eq('fecha', f)).length;
   const items = (m?.menu_items || []).filter(i => i.fecha === f).sort((a, b) => TIPOS.indexOf(a.tipo) - TIPOS.indexOf(b.tipo));
-  main(`<h1>${bonita(f)}</h1><div class="row">${people.map(x => `<button data-p="${x.id}" class="${x.id === p.id ? '' : 'sec'}">${esc(x.nombre)}</button>`).join('')}</div>${sport ? '<small>🏃 Día de deporte</small>' : ''}` +
+  main(`<a class="btn sec" href="#${lunes(f) === fechas(1)[0] ? 'semana=1' : 'semana'}">‹ Ver la semana</a><h1>${bonita(f)}</h1><div class="row">${people.map(x => `<button data-p="${x.id}" class="${x.id === p.id ? '' : 'sec'}">${esc(x.nombre)}</button>`).join('')}</div>${sport ? '<small>🏃 Día de deporte</small>' : ''}` +
     (items.length ? items.map(it => {
       const o = it.menu_overrides.find(x => x.user_id === p.id);
       const fuera = o ? o.fuera_de_casa : it.fuera_de_casa;

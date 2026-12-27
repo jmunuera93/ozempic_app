@@ -106,6 +106,8 @@ async function route() {
   if (v === 'hoy') return dia(iso(new Date())).catch(fail);
   if (v.startsWith('semana')) return semana(v === 'semana=1' ? 1 : 0).catch(fail);
   if (v.startsWith('dia=')) return dia(v.slice(4)).catch(fail);
+  if (v === 'diario') return diario().catch(fail);
+  if (on === 'progreso') return progreso().catch(fail);
   const fase = {hoy: 4, semana: 4, diario: 5, compra: 6, progreso: 5}[on];
   main(`<h1>${on[0].toUpperCase() + on.slice(1)}</h1><p class="muted">Llegará en la fase ${fase}.</p>${on === 'progreso' ? '<a class="btn" href="#catalogo">Catálogo</a><a class="btn" href="#perfil">Perfil</a>' : ''}`);
 }
