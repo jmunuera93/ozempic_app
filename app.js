@@ -20,11 +20,13 @@ function login() {
 
 async function catalogo() {
   const list = await meals();
-  main(`<h1>Catálogo</h1><small>${list.length} recetas</small><label class="btn">Importar JSON<input id="f" type="file" accept=".json,application/json" hidden></label><button id="x">Exportar copia</button><div id="prev"></div><input id="q" placeholder="Buscar receta"><div id="l" style="display:grid;gap:8px"></div>`);
+  main(`<h1>Catálogo</h1><small>${list.length} recetas</small><label class="btn">Importar JSON<input id="f" type="file" accept=".json,application/json" hidden></label><button id="x">Exportar copia</button><button id="nr">Nueva receta</button><div id="prev"></div><input id="q" placeholder="Buscar receta"><div id="l" style="display:grid;gap:8px"></div>`);
   const paint = () => $('#l').innerHTML = list.filter(m => norm(m.nombre).includes(norm($('#q').value))).map(m =>
     `<details class="card"><summary>${esc(m.nombre)}</summary><small>${m.tipos_comida.map(label).join(', ')}</small>${m.meal_ingredients.map(i =>
-    `<div>${esc(i.nombre)} <small>${[i.p1_normal, i.p2_normal].map(v => v ?? '—').join(' / ')} ${esc(i.unidad)} ${esc(i.nota)}${i.p2_estimada ? ' (2.ª estimada)' : ''}</small></div>`).join('')}</details>`).join('');
+    `<div>${esc(i.nombre)} <small>${[i.p1_normal, i.p2_normal].map(v => v ?? '—').join(' / ')} ${esc(i.unidad)} ${esc(i.nota)}${i.p2_estimada ? ' (2.ª estimada)' : ''}</small></div>`).join('')}<button data-e="${m.id}">Editar</button></details>`).join('');
   $('#q').oninput = paint; paint();
+  $('#nr').onclick = () => editar();
+  $('#l').onclick = e => e.target.dataset.e && editar(list.find(m => m.id === e.target.dataset.e));
   $('#x').onclick = () => exportar(list);
   $('#f').onchange = e => preview(e.target.files[0], list).catch(fail);
 }
@@ -89,13 +91,16 @@ async function perfil() {
 async function route() {
   const {data: {session}} = await db.auth.getSession();
   if (!session) return login();
-  const v = location.hash.slice(1) || 'progreso';
+  const v = location.hash.slice(1) || 'hoy';
   const tabs = ['hoy','semana','diario','compra','progreso'];
-  const on = tabs.includes(v) ? v : 'progreso';
+  const on = tabs.includes(v) ? v : v.startsWith('dia=') ? 'semana' : 'progreso';
   $('#n').hidden = false;
   $('#n').innerHTML = tabs.map(t => `<a href="#${t}" class="${t === on ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</a>`).join('');
   if (v === 'catalogo') return catalogo().catch(fail);
   if (v === 'perfil') return perfil().catch(fail);
+  if (v === 'hoy') return dia(iso(new Date())).catch(fail);
+  if (v === 'semana') return semana().catch(fail);
+  if (v.startsWith('dia=')) return dia(v.slice(4)).catch(fail);
   const fase = {hoy: 4, semana: 4, diario: 5, compra: 6, progreso: 5}[on];
   main(`<h1>${on[0].toUpperCase() + on.slice(1)}</h1><p class="muted">Llegará en la fase ${fase}.</p>${on === 'progreso' ? '<a class="btn" href="#catalogo">Catálogo</a><a class="btn" href="#perfil">Perfil</a>' : ''}`);
 }
