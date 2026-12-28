@@ -36,6 +36,21 @@ async function diario(f = hoyF()) {
   };
 }
 
+const COLOR = {bien:'#2f9e6e', regular:'#e9a23b', mal:'#d9534f'};
+function barra(nombre, v, total, color) {
+  return `<div class="ing"><span style="flex:0 0 42%">${nombre}</span><span style="flex:1;align-self:center"><i style="display:block;height:10px;border-radius:5px;width:${total ? v / total * 100 : 0}%;background:${color}"></i></span><small>${v}</small></div>`;
+}
+function resumen(logs, fb) {
+  const dias = [...Array(30)].map((_, n) => { const d = new Date(); d.setHours(12); d.setDate(d.getDate() - 29 + n); return iso(d); });
+  const L = logs.filter(x => x.fecha >= dias[0]), F = fb.filter(x => x.fecha >= dias[0]);
+  const bloque = (titulo, rows) => { const n = rows.filter(Boolean); return `<div class="card"><b>${titulo}</b>${Object.keys(COLOR).map(k => barra(k, n.filter(v => v === k).length, n.length, COLOR[k])).join('')}</div>`; };
+  const media = k => { const v = L.map(x => x[k]).filter(Boolean); return v.length ? (v.reduce((a, b) => a + b) / v.length).toFixed(1) : 0; };
+  return `<div class="card"><b>Tus últimos 30 días</b><div style="display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin:10px 0">${dias.map(f => `<i title="${f}" style="height:22px;border-radius:6px;background:${COLOR[L.find(x => x.fecha === f)?.dia] || 'var(--bg)'}"></i>`).join('')}</div><small>Cada cuadro es un día: verde bien, naranja regular, rojo mal, vacío sin registro. El último es hoy.</small></div>
+  ${bloque('Cómo han ido los días', L.map(x => x.dia))}${bloque('Cómo han sentado las comidas', F.map(x => x.valoracion))}
+  <div class="card"><b>Síntomas (días)</b>${SINTOMAS.map(s => barra(s, L.filter(x => x.sintomas.includes(s)).length, L.length, '#8b6fd6')).join('')}</div>
+  <div class="card"><b>Media de 1 a 5</b>${barra('cansancio', media('cansancio'), 5, '#3d7fc4')}${barra('estrés', media('estres'), 5, '#e5678a')}</div>`;
+}
+
 // Coincidencias: proporción de días malos con cada factor, comparada con la media
 function pistas(logs, fb, cycles, list) {
   const dias = [...new Set([...logs, ...fb].map(x => x.fecha))].map(f => {
@@ -51,24 +66,37 @@ function pistas(logs, fb, cycles, list) {
     .filter(x => x.n >= 3 && x.mal >= 2 && x.mal / x.n > media).sort((a, b) => b.mal / b.n - a.mal / a.n).slice(0, 8);
 }
 
+// series: [{color, puntos:[[fecha, valor]]}]
+function grafica(series, desde, hasta, min, max) {
+  const X = f => 34 + diasEntre(desde, f) / (diasEntre(desde, hasta) || 1) * 270, Y = v => 100 - (v - min) / ((max - min) || 1) * 88;
+  const corta = f => f.slice(8) + '/' + f.slice(5, 7);
+  return `<svg class="chart" viewBox="0 0 312 124">${[min, max].map(v => `<line x1="34" x2="304" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--muted)" opacity=".25"/><text x="0" y="${Y(v) + 4}">${+v.toFixed(1)}</text>`).join('')}${series.map(s => `<polyline fill="none" stroke="${s.color}" stroke-width="3" stroke-linejoin="round" points="${s.puntos.map(p => X(p[0]) + ',' + Y(p[1])).join(' ')}"/>${s.puntos.map(p => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="3.5" fill="${s.color}"/>`).join('')}`).join('')}<text x="34" y="120">${corta(desde)}</text><text x="304" y="120" text-anchor="end">${corta(hasta)}</text></svg>`;
+}
+
 async function progreso() {
   const id = await yo(), list = await meals();
   const q = async (t, col) => ok(await db.from(t).select('*').eq('user_id', id).order(col, {ascending: false}).limit(1000));
-  const w = (await q('weight_log', 'fecha')).reverse(), ps = pistas(await q('daily_logs', 'fecha'), await q('meal_feedback', 'fecha'), await q('cycle_log', 'inicio'), list);
-  let graf = '<small>Apunta al menos dos pesos para ver la gráfica.</small>';
-  if (w.length > 1) {
-    const kg = w.map(x => +x.kg), min = Math.min(...kg), max = Math.max(...kg), total = diasEntre(w[0].fecha, w.at(-1).fecha) || 1;
-    graf = `<svg viewBox="-6 -6 312 112" style="width:100%"><polyline fill="none" stroke="var(--green)" stroke-width="3" stroke-linejoin="round" points="${w.map(x => `${diasEntre(w[0].fecha, x.fecha) / total * 300},${max === min ? 50 : (max - x.kg) / (max - min) * 100}`).join(' ')}"/></svg><small>De ${kg[0]} a ${kg.at(-1)} kg (mínimo ${min}, máximo ${max})</small>`;
-  }
-  const d = new Date(); d.setDate(d.getDate() - 30);
-  main(`<h1>Progreso</h1><div class="card"><b>Peso</b>${graf}<div class="row"><input id="kg" inputmode="decimal" placeholder="kg hoy"><button id="pw">Apuntar</button></div></div>
-  <div class="card"><b>Pistas</b>${ps.map(x => `<div class="ing">${esc(x.k)} <small>mal en ${x.mal} de ${x.n} días</small></div>`).join('') || '<br><small>Aún no hay datos suficientes.</small>'}<br><small>Son coincidencias, no un diagnóstico. La app no sustituye a un profesional de la salud.</small></div>
-  <div class="card"><b>Informe para una IA</b><label>Desde<input id="de" type="date" value="${iso(d)}"></label><label>Hasta<input id="ha" type="date" value="${hoyF()}"></label><select id="qn"><option value="yo">Solo yo</option><option value="otro">La otra persona</option><option value="dos">Los dos</option></select><button id="inf">Descargar informe</button><small>La app no envía nada. Revisa el texto libre antes de compartirlo.</small></div>
+  const w = (await q('weight_log', 'fecha')).reverse(), logs = await q('daily_logs', 'fecha'), fb = await q('meal_feedback', 'fecha');
+  const ps = pistas(logs, fb, await q('cycle_log', 'inicio'), list);
+  const d = new Date(); d.setHours(12); d.setDate(d.getDate() - 29);
+  const desde = iso(d), ult = [...Array(30)].map((_, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return iso(x); });
+  const kg = w.map(x => +x.kg);
+  const peso = w.length ? `<b style="font-size:28px">${kg.at(-1)} kg</b>${w.length > 1 ? `<small>${+(kg.at(-1) - kg[0]).toFixed(1)} kg desde el primer registro</small>` : ''}${grafica([{color: 'var(--green)', puntos: w.map(x => [x.fecha, +x.kg])}], w[0].fecha, w.at(-1).fecha, Math.min(...kg) - 1, Math.max(...kg) + 1)}` : '<small>Apunta tu primer peso.</small>';
+  const rec = fb.filter(x => x.fecha >= desde && x.valoracion);
+  const barras = [['bien', '#2f9e6e'], ['regular', '#e9a23b'], ['mal', '#d9534f'], ['otra_cosa', '#8b6fd6']].map(([v, c]) => { const n = rec.filter(x => x.valoracion === v).length;
+    return `<div class="bar" style="--c:${c}"><span>${v.replace('_', ' ')}</span><div><i style="display:block;width:${rec.length ? n / rec.length * 100 : 0}%"></i></div><b>${n}</b></div>`; }).join('');
+  const serie = (k, color) => ({color, puntos: logs.filter(l => l.fecha >= desde && l[k]).map(l => [l.fecha, l[k]]).reverse()});
+  main(`<h1>Progreso</h1><div class="card"><b>Peso</b>${peso}<div class="row"><label>Fecha<input id="pf" type="date" value="${hoyF()}" max="${hoyF()}"></label><label>Kilos<input id="kg" inputmode="decimal"></label></div><button id="pw">Apuntar peso</button></div>
+  <div class="card"><b>Comidas, últimos 30 días</b>${barras}</div>
+  <div class="card"><b>Cómo han ido los días</b><div class="dias">${ult.map(f => `<i class="${logs.find(l => l.fecha === f)?.dia || ''}">${+f.slice(8)}</i>`).join('')}</div><small>Verde bien, naranja regular, rojo mal.</small></div>
+  <div class="card"><b>Estrés y cansancio</b>${grafica([serie('estres', '#d9534f'), serie('cansancio', '#3d7fc4')], desde, hoyF(), 1, 5)}<small>Rojo: estrés. Azul: cansancio.</small></div>
+  <div class="card"><b>Pistas</b>${ps.map(x => `<div class="ing">${esc(x.k)} <small>mal en ${x.mal} de ${x.n} días</small></div>`).join('') || '<small>Aún no hay datos suficientes.</small>'}<small>Son coincidencias, no un diagnóstico. La app no sustituye a un profesional de la salud.</small></div>
+  <div class="card"><b>Informe para una IA</b><label>Desde<input id="de" type="date" value="${desde}"></label><label>Hasta<input id="ha" type="date" value="${hoyF()}"></label><select id="qn"><option value="yo">Solo yo</option><option value="otro">La otra persona</option><option value="dos">Los dos</option></select><button id="inf">Descargar informe</button><small>La app no envía nada. Revisa el texto libre antes de compartirlo.</small></div>
   <a class="btn sec" href="#catalogo">Catálogo</a><a class="btn sec" href="#perfil">Perfil</a>`);
   $('#pw').onclick = async () => {
-    const kg = Number($('#kg').value.replace(',', '.'));
-    if (!(kg > 20 && kg < 300)) return alert('Escribe un peso válido en kg.');
-    const {error} = await db.from('weight_log').upsert({user_id: id, fecha: hoyF(), kg}); error ? fail(error) : progreso().catch(fail);
+    const v = Number($('#kg').value.replace(',', '.')), fecha = $('#pf').value;
+    if (!fecha || !(v > 20 && v < 300)) return alert('Revisa la fecha y el peso.');
+    const {error} = await db.from('weight_log').upsert({user_id: id, fecha, kg: v}); error ? fail(error) : progreso().catch(fail);
   };
   $('#inf').onclick = () => informe(id, $('#de').value, $('#ha').value, $('#qn').value, list).catch(fail);
 }

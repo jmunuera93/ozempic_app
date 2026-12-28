@@ -41,7 +41,29 @@ nav{padding:6px 6px calc(6px + env(safe-area-inset-bottom));border-radius:24px 2
 nav a{flex-direction:column;gap:3px;border:0;border-radius:18px;font-weight:600}
 nav a.on{background:color-mix(in srgb,var(--green) 16%,transparent)}
 nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-main::after{content:'Versión 5';text-align:center;font-size:11px;color:var(--muted)}
+main::after{content:'Versión 6';text-align:center;font-size:11px;color:var(--muted)}
+.card>b,label{display:block}label.chip{display:inline-flex}
+.card label{margin-top:8px}.card>button{width:100%;margin-top:10px}.card .row{margin-top:10px}.card .row>*{min-width:0}
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%}
+a.btn{text-decoration:none}.big{font-size:30px;font-weight:700}
+main{padding-bottom:calc(130px + env(safe-area-inset-bottom))}
+.card:not(.meal):not(details){display:flex;flex-direction:column;gap:10px}
+.card>br{display:none}
+label:not(.chip):not(.btn){display:block}
+input,select{min-width:0;max-width:100%}
+input:not([type=checkbox]),select{display:block;width:100%;margin-top:4px}
+input[type=date]{-webkit-appearance:none;appearance:none}
+.card>button,.card>select,.card>input{flex:none;margin:0}
+a.btn{text-decoration:none}
+.row>*{min-width:0;margin:0}
+.bar{display:grid;grid-template-columns:80px 1fr 28px;gap:8px;align-items:center;font-size:14px}
+.bar i{height:12px;border-radius:9px;background:var(--c)}
+.dias{display:grid;grid-template-columns:repeat(10,1fr);gap:4px}
+.dias i{aspect-ratio:1;border-radius:6px;background:var(--bg);font:normal 10px system-ui;display:grid;place-items:center}
+.dias .bien{background:#2f9e6e;color:#fff}.dias .regular{background:#e9a23b;color:#000}.dias .mal{background:#d9534f;color:#fff}
+.chart{width:100%;height:auto}.chart text{font-size:11px;fill:var(--muted)}
+[hidden]{display:none!important}
+.day a{text-transform:none}.day a::first-letter,.card>b::first-letter{text-transform:uppercase}
 </style></head><body><main id="m"></main><nav id="n" hidden></nav>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="generador.js?v=3"></script><script src="menu.js?v=5"></script><script src="diario.js?v=5"></script><script src="app.js?v=5"></script></body></html>
+<script src="generador.js?v=3"></script><script src="menu.js?v=6"></script><script src="diario.js?v=6"></script><script src="app.js?v=6"></script></body></html>
