@@ -1,12 +1,12 @@
 // Copia completa: descargar y restaurar
 const TABLAS = {profiles: 'id', meals: 'id', meal_ingredients: 'id', weekly_menus: 'id', menu_items: 'id', menu_overrides: 'user_id,menu_item_id', sport_days: 'user_id,fecha',
-  meal_feedback: 'user_id,fecha,tipo', daily_logs: 'user_id,fecha', cycle_log: 'user_id,inicio', weight_log: 'user_id,fecha', shopping_checks: 'semana,ingrediente,unidad'};
+  meal_feedback: 'user_id,fecha,tipo', daily_logs: 'user_id,fecha', cycle_log: 'user_id,inicio', weight_log: 'user_id,fecha', shopping_checks: 'semana,ingrediente,unidad', menu_notas: 'user_id,fecha,tipo', productos_fijos: 'id'};
 async function leerTabla(t) {
   const out = [];
   for (let n = 0; ; n += 1000) {
     let q = db.from(t).select('*');
     for (const c of TABLAS[t].split(',')) q = q.order(c);
-    const r = ok(await q.range(n, n + 999)); out.push(...r);
+    const r = opcional(await q.range(n, n + 999)) || []; out.push(...r);
     if (r.length < 1000) return out;
   }
 }
@@ -18,11 +18,12 @@ async function copiaCompleta() {
 
 // Restaurar no borra nada posterior a la copia: recupera lo que falte y devuelve lo que coincida a su valor de entonces.
 // Lo personal (diario, peso, ciclo, deporte y cambios de menú) solo se restaura para quien ha iniciado sesión.
-const PERSONALES = ['sport_days','meal_feedback','daily_logs','cycle_log','weight_log','menu_overrides'];
+const PERSONALES = ['sport_days','meal_feedback','daily_logs','cycle_log','weight_log','menu_overrides','menu_notas'];
 async function previaRestaurar(file) {
   let c;
   try { c = JSON.parse(await file.text()); } catch { throw Error('el archivo no es un JSON válido.'); }
   if (Array.isArray(c?.recetas)) throw Error('esto es una exportación de recetas. Se importa desde Catálogo.');
+  for (const t of ['menu_notas','productos_fijos']) c[t] ??= []; // copias anteriores a la versión 10
   if (!Object.keys(TABLAS).every(t => Array.isArray(c?.[t]))) throw Error('el archivo no es una copia completa de esta app.');
   if (!c.profiles.some(p => p.id === yo())) throw Error('la copia no contiene tu cuenta.');
   const mias = t => c[t].filter(x => x.user_id === yo()).length;
@@ -62,11 +63,16 @@ async function restaurar(c) {
   const puestas = new Map((await subir('menu_items', filas.map(i => ({...sinId(i), menu_id: sem[i.menu_id], meal_id: plato(i.meal_id)})), {onConflict: 'menu_id,fecha,tipo'})).map(i => [`${i.menu_id}|${i.fecha}|${i.tipo}`, i.id]));
   for (const i of filas) item[i.id] = puestas.get(`${sem[i.menu_id]}|${i.fecha}|${i.tipo}`);
   await subir('shopping_checks', c.shopping_checks);
+  if (c.productos_fijos.length) {
+    const hay = await leerTabla('productos_fijos');
+    await subir('productos_fijos', c.productos_fijos.map(p => ({...p, id: (hay.find(x => x.id === p.id) || hay.find(x => norm(x.nombre) === norm(p.nombre)) || p).id})));
+  }
   // Datos personales de quien restaura
   for (const t of PERSONALES) {
     let l = c[t].filter(x => x.user_id === id);
     if (t === 'menu_overrides') l = l.filter(x => item[x.menu_item_id]).map(x => ({...x, menu_item_id: item[x.menu_item_id]}));
     if ('meal_id' in (l[0] || {})) l = l.map(x => ({...x, meal_id: plato(x.meal_id)}));
+    if (t === 'menu_notas') l = l.map(x => ({...x, plato: rec[x.plato] || x.plato}));
     if (t === 'sport_days') { const ya = new Set((await leerTabla(t)).filter(x => x.user_id === id).map(x => x.fecha)); l = l.filter(x => !ya.has(x.fecha)); for (const x of trozos(l)) ok(await db.from(t).insert(x)); }
     else await subir(t, l);
   }

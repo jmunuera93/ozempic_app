@@ -7,9 +7,9 @@ const diasEntre = (a, b) => Math.round((new Date(b+'T12:00') - new Date(a+'T12:0
 const claveB = f => `borrador:${yo()}:${f}`;
 const diario = (f = hoyF(), op) => ver('diario:' + f, async () => {
   const id = yo(), mio = t => db.from(t).select('*').eq('user_id', id).eq('fecha', f).then(ok);
-  const [m, fb, log, p, c] = await Promise.all([menu(f), mio('meal_feedback'), mio('daily_logs'), db.from('profiles').select('*').eq('id', id).single().then(ok),
+  const [m, notas, fb, log, p, c] = await Promise.all([menu(f), db.from('menu_notas').select('*').eq('user_id', id).eq('fecha', f).order('tipo').then(opcional), mio('meal_feedback'), mio('daily_logs'), db.from('profiles').select('*').eq('id', id).single().then(ok),
     db.from('cycle_log').select('*').eq('user_id', id).lte('inicio', f).order('inicio', {ascending: false}).limit(1).then(ok), cargarRecetas()]);
-  return {items: (m?.menu_items || []).filter(i => i.fecha === f), fb, log: log[0] || null, registra: p.registra_ciclo, ciclo: p.registra_ciclo ? c[0] || null : null};
+  return {items: (m?.menu_items || []).filter(i => i.fecha === f), notas, fb, log: log[0] || null, registra: p.registra_ciclo, ciclo: p.registra_ciclo ? c[0] || null : null};
 }, d => pintarDiario(d, f), {...op, borrador: true});
 function pintarDiario(d, f) {
   const id = yo(), log = d.log || {}, ciclo = d.ciclo;
@@ -17,11 +17,11 @@ function pintarDiario(d, f) {
   const val = (k, guardado) => k in b ? b[k] : guardado ?? '';
   const planned = TIPOS.map(tipo => {
     const it = d.items.find(i => i.tipo === tipo), o = it?.menu_overrides.find(x => x.user_id === id);
-    return {tipo, meal: receta(o ? o.meal_id : it?.meal_id), old: d.fb.find(x => x.tipo === tipo)};
+    return {tipo, fuera: !!it && platoDe(it, o) === 'fuera', nota: it ? notaDe(d.notas, id, it, o) : '', meal: receta(o ? o.meal_id : it?.meal_id), old: d.fb.find(x => x.tipo === tipo)};
   });
   const sint = val('sintomas', log.sintomas) || [];
   const otros = Object.keys(localStorage).filter(k => k.startsWith(`borrador:${id}:`) && k !== claveB(f)).map(k => k.split(':')[2]).sort();
-  main(`<h1>Diario</h1>${otros.map(x => `<button class="sec" data-b="${x}">Sin guardar: ${bonita(x)}</button>`).join('')}<input id="f" type="date" value="${f}" max="${hoyF()}">${planned.map(x => `<div class="card t-${x.tipo}"><small>${ICONOS[x.tipo]} ${label(x.tipo)}</small><br><b>${esc(x.meal?.nombre || 'Sin menú')}</b><select data-k="v:${x.tipo}">${opc(['bien','regular','mal','otra_cosa'], val('v:' + x.tipo, x.old?.valoracion), '¿Cómo ha sentado?')}</select><input data-k="n:${x.tipo}" placeholder="Nota o qué comiste" value="${esc(val('n:' + x.tipo, x.old?.nota))}" style="margin-top:8px"></div>`).join('')}
+  main(`<h1>Diario</h1>${otros.map(x => `<button class="sec" data-b="${x}">Sin guardar: ${bonita(x)}</button>`).join('')}<input id="f" type="date" value="${f}" max="${hoyF()}">${planned.map(x => `<div class="card t-${x.tipo}"><small>${ICONOS[x.tipo]} ${label(x.tipo)}</small><br><b>${esc(x.fuera ? 'Fuera de casa' : x.meal?.nombre || 'Sin menú')}</b>${x.nota ? `<p class="nota" style="margin:0">${esc(x.nota)}</p>` : ''}<select data-k="v:${x.tipo}">${opc(['bien','regular','mal','otra_cosa'], val('v:' + x.tipo, x.old?.valoracion), '¿Cómo ha sentado?')}</select><input data-k="n:${x.tipo}" placeholder="Nota o qué comiste" value="${esc(val('n:' + x.tipo, x.old?.nota))}" style="margin-top:8px"></div>`).join('')}
   <div class="card"><b>El día</b><select data-k="dia">${opc(['bien','regular','mal'], val('dia', log.dia), '¿Cómo ha ido?')}</select><div class="chips" style="margin-top:10px">${SINTOMAS.map(s => `<label class="chip"><input type="checkbox" value="${s}" ${sint.includes(s) ? 'checked' : ''}>${s}</label>`).join('')}</div>
   <label>Cansancio (1 a 5)<select data-k="cansancio">${opc([1,2,3,4,5], val('cansancio', log.cansancio))}</select></label><label>Estrés (1 a 5)<select data-k="estres">${opc([1,2,3,4,5], val('estres', log.estres))}</select></label><input data-k="texto" placeholder="Algo más sobre el día" value="${esc(val('texto', log.texto))}" style="margin-top:8px"></div>
   ${d.registra ? `<div class="card"><b>Ciclo</b><br><small>${ciclo ? `Día ${diasEntre(ciclo.inicio, f) + 1} del ciclo` : 'Sin registros'}</small><div class="row"><button class="sec" id="ini">Empieza la regla</button><button class="sec" id="fin">Termina</button></div><a class="btn sec" href="#ciclo">Corregir registros</a></div>` : ''}<small id="pend" ${Object.keys(b).length ? '' : 'hidden'}>Tienes cambios sin guardar.</small><button id="g">Guardar el día</button>`);
@@ -135,14 +135,15 @@ async function informe(id, de, ha, quien, list) {
   const people = ok(await db.from('profiles').select('*').order('persona')).filter(p => quien === 'dos' || (p.id === id) === (quien === 'yo'));
   const rango = async (t, p) => ok(await db.from(t).select('*').eq('user_id', p).gte('fecha', de).lte('fecha', ha).order('fecha'));
   const items = ok(await db.from('menu_items').select('*, menu_overrides(*)').gte('fecha', de).lte('fecha', ha).order('fecha'));
+  const notas = opcional(await db.from('menu_notas').select('*').gte('fecha', de).lte('fecha', ha).order('fecha'));
   const receta = x => list.find(m => m.id === x);
-  const out = {explicacion: {menu: 'Comida prevista por día; cambiado indica una sustitución individual', feedback: 'Valoración de cada comida (bien, regular, mal, otra_cosa) y nota', diario: 'Valoración del día, síntomas, cansancio y estrés de 1 a 5, texto libre', deporte: 'Días con deporte', peso: 'kg', ciclo: 'Inicio y fin de la regla', recetas: 'Ingredientes por persona; en días de deporte sin dato se sumó un 20 % estimado de hidratos'}, desde: de, hasta: ha, personas: [], recetas: {}};
+  const out = {explicacion: {menu: 'Comida prevista por día; cambiado indica una sustitución individual; nota explica lo que esa persona comió en realidad o cambió respecto a la receta', feedback: 'Valoración de cada comida (bien, regular, mal, otra_cosa) y nota', diario: 'Valoración del día, síntomas, cansancio y estrés de 1 a 5, texto libre', deporte: 'Días con deporte', peso: 'kg', ciclo: 'Inicio y fin de la regla', recetas: 'Ingredientes por persona; en días de deporte sin dato se sumó un 20 % estimado de hidratos'}, desde: de, hasta: ha, personas: [], recetas: {}};
   for (const p of people) {
     const sin = rows => rows.map(({user_id, meal_id, ...r}) => ({...r, ...(meal_id && {comida: receta(meal_id)?.nombre})}));
     out.personas.push({persona: p.persona, objetivo: p.objetivo,
       menu: items.map(it => { const o = it.menu_overrides.find(x => x.user_id === p.id), r = receta(o ? o.meal_id : it.meal_id);
         if (r) out.recetas[r.nombre] = r.meal_ingredients.map(i => `${i.nombre}: ${i[`p1_normal`] ?? '?'} / ${i.p2_normal ?? '?'} ${i.unidad ?? ''}`);
-        return {fecha: it.fecha, tipo: it.tipo, comida: (o ? o.fuera_de_casa : it.fuera_de_casa) ? 'libre o fuera de casa' : r?.nombre, cambiado: !!o}; }),
+        return {fecha: it.fecha, tipo: it.tipo, comida: (o ? o.fuera_de_casa : it.fuera_de_casa) ? 'libre o fuera de casa' : r?.nombre, cambiado: !!o, nota: notaDe(notas, p.id, it, o) || undefined}; }),
       feedback: sin(await rango('meal_feedback', p.id)), diario: sin(await rango('daily_logs', p.id)), peso: sin(await rango('weight_log', p.id)),
       deporte: (await rango('sport_days', p.id)).map(x => x.fecha),
       ciclo: ok(await db.from('cycle_log').select('inicio, fin').eq('user_id', p.id).gte('inicio', de).lte('inicio', ha))});

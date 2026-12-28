@@ -1,4 +1,4 @@
-const VERSION = 9;
+const VERSION = 10;
 const db = supabase.createClient('https://abtwcbyxcvspzwavkrfx.supabase.co','sb_publishable_V7l4UthBhWabwHA6o1JjLA_XL4hjIkH');
 const TOKEN = 'sb-abtwcbyxcvspzwavkrfx-auth-token';
 
@@ -7,6 +7,9 @@ const todos = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const main = h => $('#m').innerHTML = h;
 const ok = ({data, error}) => { if (error) throw error; return data; };
+// Tablas de la versión 10: si aún no se ha ejecutado su SQL, devuelve null y el resto de la app sigue funcionando
+const sinTabla = e => ['42P01','PGRST205'].includes(e?.code);
+const opcional = r => sinTabla(r.error) ? null : ok(r);
 const NAV = {hoy:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.500 19 5"/>',
   semana:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   diario:'<path d="M5 4a2 2 0 0 1 2-2h12v18H7a2 2 0 0 0-2 2zM9 7h6M9 11h6"/>',
@@ -14,6 +17,7 @@ const NAV = {hoy:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2
   progreso:'<path d="M4 20h16M6 16l4-5 4 3 5-8"/>'};
 const TIPOS = ['desayuno','media_manana','comida','merienda','cena'];
 const label = t => t === 'media_manana' ? 'media mañana' : t;
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
 const norm = s => s.trim().toLowerCase();
 
 // ---------- Avisos ----------
@@ -24,7 +28,7 @@ function aviso(texto, error) {
   clearTimeout(relojAviso); relojAviso = setTimeout(() => t.hidden = true, error ? 6000 : 2200);
 }
 const sinRed = e => !navigator.onLine || /failed to fetch|load failed|networkerror|network request/i.test(e?.message);
-const motivo = e => sinRed(e) ? 'no hay conexión.' : e?.code === '42501' || e?.code === 'PGRST301' ? 'la sesión aún no se ha renovado. Prueba otra vez en unos segundos.' : (e?.message || 'error desconocido');
+const motivo = e => sinTabla(e) ? 'falta actualizar la base de datos (archivo base-de-datos-v10.sql).' : sinRed(e) ? 'no hay conexión.' : e?.code === '42501' || e?.code === 'PGRST301' ? 'la sesión aún no se ha renovado. Prueba otra vez en unos segundos.' : (e?.message || 'error desconocido');
 const fail = e => { console.error(e); aviso('No se ha podido completar: ' + motivo(e), true); };
 $('#t').onclick = () => $('#t').hidden = true;
 const banda = h => { $('#a').innerHTML = h || ''; $('#a').hidden = !h; };
@@ -240,12 +244,13 @@ function route() {
   diaAbierto = iso(new Date()); viendo = null;
   const v = location.hash.slice(1) || 'hoy';
   const tabs = ['hoy','semana','diario','compra','progreso'];
-  const on = tabs.includes(v) ? v : /^(dia|semana)=/.test(v) ? 'semana' : v === 'compra=1' ? 'compra' : v === 'ciclo' ? 'diario' : 'progreso';
+  const on = tabs.includes(v) ? v : /^(dia|semana)=/.test(v) ? 'semana' : v === 'compra=1' || v === 'habituales' ? 'compra' : v === 'ciclo' ? 'diario' : 'progreso';
   $('#n').hidden = false;
   $('#n').innerHTML = tabs.map(t => `<a href="#${t}" class="${t === on ? 'on' : ''}"><svg viewBox="0 0 24 24">${NAV[t]}</svg>${t[0].toUpperCase() + t.slice(1)}</a>`).join('');
   if (v === 'catalogo') return catalogo();
   if (v === 'perfil') return perfil();
   if (v === 'ciclo') return ciclo();
+  if (v === 'habituales') return habituales();
   if (v.startsWith('semana')) return semana(v === 'semana=1' ? 1 : 0);
   if (v.startsWith('dia=')) return dia(v.slice(4));
   if (v === 'diario') return diario();

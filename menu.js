@@ -72,10 +72,14 @@ async function guardarMenu(w, prop) {
   ok(await db.from('menu_items').insert(filas.filter(x => suyas.some(y => y.fecha === x.fecha && y.tipo === x.tipo))));
 }
 
+// Nota de una persona para una comida. Solo vale para el plato con el que se escribió: si el plato cambia, deja de mostrarse
+const platoDe = (it, o) => (o ? o.fuera_de_casa : it.fuera_de_casa) ? 'fuera' : String((o ? o.meal_id : it.meal_id) ?? '');
+const notaDe = (notas, uid, it, o) => (notas || []).find(n => n.user_id === uid && n.fecha === it.fecha && n.tipo === it.tipo && n.plato === platoDe(it, o))?.texto || '';
+let abrirNota = null; // comida cuya nota se abre al pintar
 let viendo = null; // persona elegida en «Hoy»; null = yo
 const dia = (f, op) => ver('dia:' + f, async () => {
-  const [m, people, sport] = await Promise.all([menu(f), db.from('profiles').select('*').order('persona').then(ok), db.from('sport_days').select('user_id').eq('fecha', f).then(ok), cargarRecetas()]);
-  return {items: (m?.menu_items || []).filter(i => i.fecha === f).sort((a, b) => TIPOS.indexOf(a.tipo) - TIPOS.indexOf(b.tipo)), people, sport: sport.map(s => s.user_id).sort()};
+  const [m, notas, people, sport] = await Promise.all([menu(f), db.from('menu_notas').select('*').eq('fecha', f).order('user_id').order('tipo').then(opcional), db.from('profiles').select('*').order('persona').then(ok), db.from('sport_days').select('user_id').eq('fecha', f).then(ok), cargarRecetas()]);
+  return {items: (m?.menu_items || []).filter(i => i.fecha === f).sort((a, b) => TIPOS.indexOf(a.tipo) - TIPOS.indexOf(b.tipo)), notas, people, sport: sport.map(s => s.user_id).sort()};
 }, d => pintarDia(d, f), op);
 function pintarDia(d, f) {
   const {items, people, sport: deporte} = d;
@@ -88,10 +92,27 @@ function pintarDia(d, f) {
       const r = receta(o ? o.meal_id : it.meal_id);
       const ings = fuera || !r ? '' : r.meal_ingredients.map(i => { const c = cantidad(i, p.persona, sport);
         return `<div class="ing">${esc(i.nombre)} <small>${c.v ?? ''} ${c.v == null ? '' : esc(i.unidad)}${c.est ? ' (estimado)' : ''} ${c.v == null ? esc(i.nota) : ''}</small></div>`; }).join('');
-      const sel = p.id !== id ? '' : `<select data-i="${it.id}"><option value="">Cambiar solo para mí…</option><option value="menu">Volver al menú común</option><option value="fuera">Fuera de casa</option>${list.filter(x => vale(x, it.tipo)).map(x => `<option value="${x.id}">${esc(x.nombre)}</option>`).join('')}</select>`;
-      return `<div class="card meal t-${it.tipo}"><div class="ico">${ICONOS[it.tipo]}</div><div><small>${label(it.tipo)}${o ? ' · cambiado' : ''}</small><b>${fuera ? (o ? 'Fuera de casa' : 'Libre') : esc(r?.nombre || 'Sin receta')}</b>${ings ? `<details><summary>Ingredientes</summary>${ings}</details>` : ''}${sel}</div></div>`;
+      const nota = notaDe(d.notas, p.id, it, o);
+      const sel = p.id !== id ? '' : `<select data-i="${it.id}"><option value="">Cambiar solo para mí…</option><option value="menu">Volver al menú común</option><option value="fuera">Fuera de casa…</option>${list.filter(x => vale(x, it.tipo)).map(x => `<option value="${x.id}">${esc(x.nombre)}</option>`).join('')}</select>`;
+      return `<div class="card meal t-${it.tipo}"><div class="ico">${ICONOS[it.tipo]}</div><div><small>${label(it.tipo)}${o ? ' · cambiado' : ''}</small><b>${fuera ? (o ? 'Fuera de casa' : 'Libre') : esc(r?.nombre || 'Sin receta')}</b>${ings ? `<details><summary>Ingredientes</summary>${ings}</details>` : ''}${nota ? `<p class="nota">${esc(nota)}</p>` : ''}${sel}${p.id !== id ? '' : `<div data-n="${it.tipo}"><button class="txt">${nota ? 'Editar la nota' : fuera ? 'Escribir qué he comido' : 'Anotar un cambio'}</button></div>`}</div></div>`;
     }).join('') : '<p class="muted">No hay menú para este día.</p><a class="btn" href="#semana">Ir a Semana</a>'));
   todos('[data-p]').forEach(b => b.onclick = () => { viendo = b.dataset.p; pintarDia(d, f); });
+  todos('[data-n]').forEach(c => {
+    const it = items.find(i => i.tipo === c.dataset.n), o = it.menu_overrides.find(x => x.user_id === id), fuera = platoDe(it, o) === 'fuera', nota = notaDe(d.notas, id, it, o);
+    const abrir = () => {
+      c.innerHTML = `<textarea rows="2" maxlength="300" style="margin-top:10px" placeholder="${fuera ? '¿Qué has comido?' : 'Ej.: con plátano en lugar de arándanos'}">${esc(nota)}</textarea><div class="row" style="margin-top:8px"><button>Guardar</button><button class="sec">Cancelar</button></div>`;
+      const [g, x] = c.querySelectorAll('button'), t = c.querySelector('textarea');
+      t.focus();
+      x.onclick = () => pintarDia(d, f);
+      g.onclick = () => ocupado(g, async () => {
+        const texto = t.value.trim(), q = db.from('menu_notas');
+        await escribir(async () => ok(texto ? await q.upsert({user_id: id, fecha: f, tipo: it.tipo, plato: platoDe(it, o), texto}) : await q.delete().eq('user_id', id).eq('fecha', f).eq('tipo', it.tipo)));
+        aviso(texto ? 'Nota guardada' : 'Nota borrada'); dia(f, {fresco: true});
+      });
+    };
+    c.firstElementChild.onclick = abrir;
+    if (abrirNota === it.tipo) { abrirNota = null; abrir(); }
+  });
   todos('[data-i]').forEach(s => s.onchange = async () => {
     const v = s.value, q = db.from('menu_overrides');
     if (!v) return;
@@ -99,6 +120,7 @@ function pintarDia(d, f) {
     try {
       await escribir(async () => ok(v === 'menu' ? await q.delete().eq('user_id', id).eq('menu_item_id', s.dataset.i)
         : await q.upsert({user_id: id, menu_item_id: s.dataset.i, meal_id: v === 'fuera' ? null : v, fuera_de_casa: v === 'fuera'})));
+      if (v === 'fuera') abrirNota = items.find(i => String(i.id) === s.dataset.i).tipo;
       dia(f, {fresco: true});
     } catch (e) { fail(e); s.value = ''; s.disabled = false; refrescar(); }
   });
