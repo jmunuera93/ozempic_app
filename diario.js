@@ -2,53 +2,81 @@ const SINTOMAS = ['hinchazón','ardor','gases','dolor','cambios en el tránsito'
 const hoyF = () => iso(new Date());
 const opc = (lista, v, vacio = '—') => `<option value="">${vacio}</option>` + lista.map(x => `<option value="${x}" ${String(v) === String(x) ? 'selected' : ''}>${String(x).replace('_',' ')}</option>`).join('');
 const diasEntre = (a, b) => Math.round((new Date(b+'T12:00') - new Date(a+'T12:00')) / 864e5);
-const mio = async (tabla, id, f) => ok(await db.from(tabla).select('*').eq('user_id', id).eq('fecha', f));
 
-async function diario(f = hoyF()) {
-  const id = await yo(), m = await menu(f), list = await meals();
-  const fb = await mio('meal_feedback', id, f), log = (await mio('daily_logs', id, f))[0] || {sintomas: []};
-  const p = ok(await db.from('profiles').select('*').eq('id', id).single());
-  const ciclo = p.registra_ciclo ? ok(await db.from('cycle_log').select('*').eq('user_id', id).lte('inicio', f).order('inicio', {ascending: false}).limit(1))[0] : null;
+// Lo escrito y aún no guardado queda en el móvil (borrador) hasta pulsar «Guardar el día»
+const claveB = f => `borrador:${yo()}:${f}`;
+const diario = (f = hoyF(), op) => ver('diario:' + f, async () => {
+  const id = yo(), mio = t => db.from(t).select('*').eq('user_id', id).eq('fecha', f).then(ok);
+  const [m, fb, log, p, c] = await Promise.all([menu(f), mio('meal_feedback'), mio('daily_logs'), db.from('profiles').select('*').eq('id', id).single().then(ok),
+    db.from('cycle_log').select('*').eq('user_id', id).lte('inicio', f).order('inicio', {ascending: false}).limit(1).then(ok), cargarRecetas()]);
+  return {items: (m?.menu_items || []).filter(i => i.fecha === f), fb, log: log[0] || null, registra: p.registra_ciclo, ciclo: p.registra_ciclo ? c[0] || null : null};
+}, d => pintarDiario(d, f), {...op, borrador: true});
+function pintarDiario(d, f) {
+  const id = yo(), log = d.log || {}, ciclo = d.ciclo;
+  let b = leer(claveB(f)) || {};
+  const val = (k, guardado) => k in b ? b[k] : guardado ?? '';
   const planned = TIPOS.map(tipo => {
-    const it = m?.menu_items.find(i => i.fecha === f && i.tipo === tipo), o = it?.menu_overrides.find(x => x.user_id === id);
-    const meal = list.find(x => x.id === (o ? o.meal_id : it?.meal_id));
-    return {tipo, meal, old: fb.find(x => x.tipo === tipo)};
+    const it = d.items.find(i => i.tipo === tipo), o = it?.menu_overrides.find(x => x.user_id === id);
+    return {tipo, meal: receta(o ? o.meal_id : it?.meal_id), old: d.fb.find(x => x.tipo === tipo)};
   });
-  main(`<h1>Diario</h1><input id="f" type="date" value="${f}" max="${hoyF()}">${planned.map(x => `<div class="card t-${x.tipo}" data-t="${x.tipo}"><small>${ICONOS[x.tipo]} ${label(x.tipo)}</small><br><b>${esc(x.meal?.nombre || 'Sin menú')}</b><select class="v">${opc(['bien','regular','mal','otra_cosa'], x.old?.valoracion, '¿Cómo ha sentado?')}</select><input class="nt" placeholder="Nota o qué comiste" value="${esc(x.old?.nota)}" style="margin-top:8px"></div>`).join('')}
-  <div class="card"><b>El día</b><select id="dia">${opc(['bien','regular','mal'], log.dia, '¿Cómo ha ido?')}</select><div class="chips" style="margin-top:10px">${SINTOMAS.map(s => `<label class="chip"><input type="checkbox" value="${s}" ${log.sintomas.includes(s) ? 'checked' : ''}>${s}</label>`).join('')}</div>
-  <label>Cansancio (1 a 5)<select id="ca">${opc([1,2,3,4,5], log.cansancio)}</select></label><label>Estrés (1 a 5)<select id="es">${opc([1,2,3,4,5], log.estres)}</select></label><input id="tx" placeholder="Algo más sobre el día" value="${esc(log.texto)}" style="margin-top:8px"></div>
-  ${p.registra_ciclo ? `<div class="card"><b>Ciclo</b><br><small>${ciclo ? `Día ${diasEntre(ciclo.inicio, f) + 1} del ciclo` : 'Sin registros'}</small><div class="row"><button class="sec" id="ini">Empieza la regla</button><button class="sec" id="fin">Termina</button></div></div>` : ''}<button id="g">Guardar el día</button>`);
-  $('#f').onchange = e => e.target.value && diario(e.target.value).catch(fail);
-  if (p.registra_ciclo) {
-    $('#ini').onclick = async () => { const {error} = await db.from('cycle_log').upsert({user_id: id, inicio: f}); error ? fail(error) : diario(f); };
-    $('#fin').onclick = async () => { if (!ciclo) return alert('Marca primero el inicio.'); const {error} = await db.from('cycle_log').update({fin: f}).eq('user_id', id).eq('inicio', ciclo.inicio); error ? fail(error) : alert('Guardado'); };
+  const sint = val('sintomas', log.sintomas) || [];
+  const otros = Object.keys(localStorage).filter(k => k.startsWith(`borrador:${id}:`) && k !== claveB(f)).map(k => k.split(':')[2]).sort();
+  main(`<h1>Diario</h1>${otros.map(x => `<button class="sec" data-b="${x}">Sin guardar: ${bonita(x)}</button>`).join('')}<input id="f" type="date" value="${f}" max="${hoyF()}">${planned.map(x => `<div class="card t-${x.tipo}"><small>${ICONOS[x.tipo]} ${label(x.tipo)}</small><br><b>${esc(x.meal?.nombre || 'Sin menú')}</b><select data-k="v:${x.tipo}">${opc(['bien','regular','mal','otra_cosa'], val('v:' + x.tipo, x.old?.valoracion), '¿Cómo ha sentado?')}</select><input data-k="n:${x.tipo}" placeholder="Nota o qué comiste" value="${esc(val('n:' + x.tipo, x.old?.nota))}" style="margin-top:8px"></div>`).join('')}
+  <div class="card"><b>El día</b><select data-k="dia">${opc(['bien','regular','mal'], val('dia', log.dia), '¿Cómo ha ido?')}</select><div class="chips" style="margin-top:10px">${SINTOMAS.map(s => `<label class="chip"><input type="checkbox" value="${s}" ${sint.includes(s) ? 'checked' : ''}>${s}</label>`).join('')}</div>
+  <label>Cansancio (1 a 5)<select data-k="cansancio">${opc([1,2,3,4,5], val('cansancio', log.cansancio))}</select></label><label>Estrés (1 a 5)<select data-k="estres">${opc([1,2,3,4,5], val('estres', log.estres))}</select></label><input data-k="texto" placeholder="Algo más sobre el día" value="${esc(val('texto', log.texto))}" style="margin-top:8px"></div>
+  ${d.registra ? `<div class="card"><b>Ciclo</b><br><small>${ciclo ? `Día ${diasEntre(ciclo.inicio, f) + 1} del ciclo` : 'Sin registros'}</small><div class="row"><button class="sec" id="ini">Empieza la regla</button><button class="sec" id="fin">Termina</button></div><a class="btn sec" href="#ciclo">Corregir registros</a></div>` : ''}<small id="pend" ${Object.keys(b).length ? '' : 'hidden'}>Tienes cambios sin guardar.</small><button id="g">Guardar el día</button>`);
+  const apuntar = (k, v) => { b[k] = v; guardarLocal(claveB(f), b); $('#pend').hidden = false; };
+  todos('[data-k]').forEach(x => x.oninput = x.onchange = () => apuntar(x.dataset.k, x.value));
+  todos('.chip input').forEach(x => x.onchange = () => apuntar('sintomas', todos('.chip input:checked').map(c => c.value)));
+  todos('[data-b]').forEach(x => x.onclick = () => diario(x.dataset.b));
+  $('#f').onchange = e => e.target.value && diario(e.target.value);
+  if (d.registra) {
+    $('#ini').onclick = e => ocupado(e.target, async () => { await escribir(async () => ok(await db.from('cycle_log').upsert({user_id: id, inicio: f}))); aviso('Inicio apuntado'); diario(f, {fresco: true}); });
+    $('#fin').onclick = e => { if (!ciclo) return aviso('Marca primero el inicio.', true); ocupado(e.target, async () => { await escribir(async () => ok(await db.from('cycle_log').update({fin: f}).eq('user_id', id).eq('inicio', ciclo.inicio))); aviso('Fin apuntado'); diario(f, {fresco: true}); }); };
   }
-  $('#g').onclick = async () => {
-    try {
+  $('#g').onclick = e => ocupado(e.target, async () => {
+    b = leer(claveB(f)) || {};
+    const enviado = JSON.stringify(b), poner = [], quitar = [];
+    await escribir(async () => {
+      // Se parte de lo que hay ahora en el servidor y encima se aplica lo escrito
+      const mio = t => db.from(t).select('*').eq('user_id', id).eq('fecha', f).then(ok);
+      const [fb, l] = await Promise.all([mio('meal_feedback'), mio('daily_logs')]), g = l[0] || {};
       for (const x of planned) {
-        const c = $(`[data-t="${x.tipo}"]`), valoracion = c.querySelector('.v').value || null, nota = c.querySelector('.nt').value.trim() || null;
-        if (valoracion || nota) ok(await db.from('meal_feedback').upsert({user_id: id, fecha: f, tipo: x.tipo, meal_id: x.old ? x.old.meal_id : x.meal?.id ?? null, valoracion, nota}));
-        else if (x.old) ok(await db.from('meal_feedback').delete().eq('user_id', id).eq('fecha', f).eq('tipo', x.tipo));
+        const old = fb.find(y => y.tipo === x.tipo), valoracion = val('v:' + x.tipo, old?.valoracion) || null, nota = String(val('n:' + x.tipo, old?.nota)).trim() || null;
+        if (valoracion || nota) poner.push({user_id: id, fecha: f, tipo: x.tipo, meal_id: old ? old.meal_id : x.meal?.id ?? null, valoracion, nota});
+        else if (old) quitar.push(x.tipo);
       }
-      ok(await db.from('daily_logs').upsert({user_id: id, fecha: f, dia: $('#dia').value || null, sintomas: [...document.querySelectorAll('.chip input:checked')].map(c => c.value), cansancio: +$('#ca').value || null, estres: +$('#es').value || null, texto: $('#tx').value.trim() || null}));
-      alert('Guardado');
-    } catch (e) { fail(e); }
-  };
+      await Promise.all([
+        poner.length && db.from('meal_feedback').upsert(poner).then(ok),
+        quitar.length && db.from('meal_feedback').delete().eq('user_id', id).eq('fecha', f).in('tipo', quitar).then(ok),
+        db.from('daily_logs').upsert({user_id: id, fecha: f, dia: val('dia', g.dia) || null, sintomas: val('sintomas', g.sintomas) || [], cansancio: +val('cansancio', g.cansancio) || null, estres: +val('estres', g.estres) || null, texto: String(val('texto', g.texto)).trim() || null}).then(ok)]);
+    });
+    // Si se ha seguido escribiendo mientras guardaba, eso queda como borrador
+    if (JSON.stringify(leer(claveB(f)) || {}) === enviado) localStorage.removeItem(claveB(f));
+    aviso('Día guardado');
+    if (vista === 'diario:' + f) diario(f, {fresco: true});
+  });
 }
 
-const COLOR = {bien:'#2f9e6e', regular:'#e9a23b', mal:'#d9534f'};
-function barra(nombre, v, total, color) {
-  return `<div class="ing"><span style="flex:0 0 42%">${nombre}</span><span style="flex:1;align-self:center"><i style="display:block;height:10px;border-radius:5px;width:${total ? v / total * 100 : 0}%;background:${color}"></i></span><small>${v}</small></div>`;
-}
-function resumen(logs, fb) {
-  const dias = [...Array(30)].map((_, n) => { const d = new Date(); d.setHours(12); d.setDate(d.getDate() - 29 + n); return iso(d); });
-  const L = logs.filter(x => x.fecha >= dias[0]), F = fb.filter(x => x.fecha >= dias[0]);
-  const bloque = (titulo, rows) => { const n = rows.filter(Boolean); return `<div class="card"><b>${titulo}</b>${Object.keys(COLOR).map(k => barra(k, n.filter(v => v === k).length, n.length, COLOR[k])).join('')}</div>`; };
-  const media = k => { const v = L.map(x => x[k]).filter(Boolean); return v.length ? (v.reduce((a, b) => a + b) / v.length).toFixed(1) : 0; };
-  return `<div class="card"><b>Tus últimos 30 días</b><div style="display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin:10px 0">${dias.map(f => `<i title="${f}" style="height:22px;border-radius:6px;background:${COLOR[L.find(x => x.fecha === f)?.dia] || 'var(--bg)'}"></i>`).join('')}</div><small>Cada cuadro es un día: verde bien, naranja regular, rojo mal, vacío sin registro. El último es hoy.</small></div>
-  ${bloque('Cómo han ido los días', L.map(x => x.dia))}${bloque('Cómo han sentado las comidas', F.map(x => x.valoracion))}
-  <div class="card"><b>Síntomas (días)</b>${SINTOMAS.map(s => barra(s, L.filter(x => x.sintomas.includes(s)).length, L.length, '#8b6fd6')).join('')}</div>
-  <div class="card"><b>Media de 1 a 5</b>${barra('cansancio', media('cansancio'), 5, '#3d7fc4')}${barra('estrés', media('estres'), 5, '#e5678a')}</div>`;
+// ---------- Corregir registros del ciclo ----------
+const ciclo = op => ver('ciclo', async () => ok(await db.from('cycle_log').select('*').eq('user_id', yo()).order('inicio', {ascending: false}).limit(24)), pintarCiclo, op);
+function pintarCiclo(rows) {
+  main(`<a class="btn sec" href="#diario">‹ Volver al diario</a><h1>Ciclo</h1>${rows.map((r, n) => `<div class="card"><b>${bonita(r.inicio)}</b><div class="row"><label>Inicio<input id="i${n}" type="date" value="${r.inicio}" max="${hoyF()}"></label><label>Fin<input id="f${n}" type="date" value="${r.fin || ''}" max="${hoyF()}"></label></div><div class="row"><button data-g="${n}">Guardar</button><button class="mal" data-x="${n}">Borrar</button></div></div>`).join('') || '<p class="muted">Sin registros.</p>'}`);
+  const mio = r => q => q.eq('user_id', yo()).eq('inicio', r.inicio).select('inicio');
+  const hacer = (boton, q, texto) => ocupado(boton, async () => {
+    if (!(await escribir(async () => ok(await q()))).length) throw Error('no se ha encontrado ese registro.');
+    aviso(texto); ciclo({fresco: true});
+  });
+  todos('[data-g]').forEach(x => x.onclick = () => {
+    const r = rows[x.dataset.g], inicio = $('#i' + x.dataset.g).value, fin = $('#f' + x.dataset.g).value || null;
+    if (!inicio || inicio > hoyF() || (fin && (fin < inicio || fin > hoyF()))) return aviso('Revisa las fechas: el fin no puede ser anterior al inicio ni futuro.', true);
+    if (rows.some(y => y !== r && y.inicio === inicio)) return aviso('Ya hay un registro que empieza ese día.', true);
+    hacer(x, () => mio(r)(db.from('cycle_log').update({inicio, fin})), 'Registro corregido');
+  });
+  todos('[data-x]').forEach(x => x.onclick = () => {
+    const r = rows[x.dataset.x];
+    if (confirm(`¿Borrar el registro del ${bonita(r.inicio)}? No se puede deshacer.`)) hacer(x, () => mio(r)(db.from('cycle_log').delete()), 'Registro borrado');
+  });
 }
 
 // Coincidencias: proporción de días malos con cada factor, comparada con la media
@@ -73,11 +101,13 @@ function grafica(series, desde, hasta, min, max) {
   return `<svg class="chart" viewBox="0 0 312 124">${[min, max].map(v => `<line x1="34" x2="304" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--muted)" opacity=".25"/><text x="0" y="${Y(v) + 4}">${+v.toFixed(1)}</text>`).join('')}${series.map(s => `<polyline fill="none" stroke="${s.color}" stroke-width="3" stroke-linejoin="round" points="${s.puntos.map(p => X(p[0]) + ',' + Y(p[1])).join(' ')}"/>${s.puntos.map(p => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="3.5" fill="${s.color}"/>`).join('')}`).join('')}<text x="34" y="120">${corta(desde)}</text><text x="304" y="120" text-anchor="end">${corta(hasta)}</text></svg>`;
 }
 
-async function progreso() {
-  const id = await yo(), list = await meals();
-  const q = async (t, col) => ok(await db.from(t).select('*').eq('user_id', id).order(col, {ascending: false}).limit(1000));
-  const w = (await q('weight_log', 'fecha')).reverse(), logs = await q('daily_logs', 'fecha'), fb = await q('meal_feedback', 'fecha');
-  const ps = pistas(logs, fb, await q('cycle_log', 'inicio'), list);
+const progreso = op => ver('progreso', async () => {
+  const q = (t, col) => db.from(t).select('*').eq('user_id', yo()).order(col, {ascending: false}).limit(1000).then(ok);
+  const [w, logs, fb, cy] = await Promise.all([q('weight_log', 'fecha'), q('daily_logs', 'fecha'), q('meal_feedback', 'fecha'), q('cycle_log', 'inicio'), cargarRecetas()]);
+  return {w: w.reverse(), logs, fb, cy};
+}, pintarProgreso, op);
+function pintarProgreso({w, logs, fb, cy}) {
+  const id = yo(), ps = pistas(logs, fb, cy, recetas);
   const d = new Date(); d.setHours(12); d.setDate(d.getDate() - 29);
   const desde = iso(d), ult = [...Array(30)].map((_, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return iso(x); });
   const kg = w.map(x => +x.kg);
@@ -93,12 +123,12 @@ async function progreso() {
   <div class="card"><b>Pistas</b>${ps.map(x => `<div class="ing">${esc(x.k)} <small>mal en ${x.mal} de ${x.n} días</small></div>`).join('') || '<small>Aún no hay datos suficientes.</small>'}<small>Son coincidencias, no un diagnóstico. La app no sustituye a un profesional de la salud.</small></div>
   <div class="card"><b>Informe para una IA</b><label>Desde<input id="de" type="date" value="${desde}"></label><label>Hasta<input id="ha" type="date" value="${hoyF()}"></label><select id="qn"><option value="yo">Solo yo</option><option value="otro">La otra persona</option><option value="dos">Los dos</option></select><button id="inf">Descargar informe</button><small>La app no envía nada. Revisa el texto libre antes de compartirlo.</small></div>
   <a class="btn sec" href="#catalogo">Catálogo</a><a class="btn sec" href="#perfil">Perfil</a>`);
-  $('#pw').onclick = async () => {
+  $('#pw').onclick = e => {
     const v = Number($('#kg').value.replace(',', '.')), fecha = $('#pf').value;
-    if (!fecha || !(v > 20 && v < 300)) return alert('Revisa la fecha y el peso.');
-    const {error} = await db.from('weight_log').upsert({user_id: id, fecha, kg: v}); error ? fail(error) : progreso().catch(fail);
+    if (!fecha || !(v > 20 && v < 300)) return aviso('Revisa la fecha y el peso.', true);
+    ocupado(e.target, async () => { await escribir(async () => ok(await db.from('weight_log').upsert({user_id: id, fecha, kg: v}))); aviso('Peso apuntado'); progreso({fresco: true}); });
   };
-  $('#inf').onclick = () => informe(id, $('#de').value, $('#ha').value, $('#qn').value, list).catch(fail);
+  $('#inf').onclick = e => ocupado(e.target, () => informe(id, $('#de').value, $('#ha').value, $('#qn').value, recetas), 'Preparando…');
 }
 
 async function informe(id, de, ha, quien, list) {
@@ -117,8 +147,6 @@ async function informe(id, de, ha, quien, list) {
       deporte: (await rango('sport_days', p.id)).map(x => x.fecha),
       ciclo: ok(await db.from('cycle_log').select('inicio, fin').eq('user_id', p.id).gte('inicio', de).lte('inicio', ha))});
   }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], {type: 'text/plain'}));
-  a.download = `informe-${de}-${ha}.txt`; a.click();
+  descargar(JSON.stringify(out, null, 1), `informe-${de}-${ha}.txt`, 'text/plain');
 }
 if (typeof module !== 'undefined') module.exports = {pistas};

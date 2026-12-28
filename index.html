@@ -2,8 +2,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Menús</title><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon.png">
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@800&family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
+@font-face{font-family:Figtree;font-weight:400;font-display:swap;src:url(figtree-400.woff2)}
+@font-face{font-family:Figtree;font-weight:600;font-display:swap;src:url(figtree-600.woff2)}
+@font-face{font-family:Figtree;font-weight:700;font-display:swap;src:url(figtree-700.woff2)}
+@font-face{font-family:'Bricolage Grotesque';font-weight:800;font-display:swap;src:url(bricolage-800.woff2)}
 :root{color-scheme:light dark;--bg:#F2F4EF;--card:#fff;--text:#17201B;--muted:#56605A;--green:#1F6B4F;--on:#fff}
 @media(prefers-color-scheme:dark){:root{--bg:#111714;--card:#1b241f;--text:#e8ede9;--muted:#9caaa1;--green:#63c29b;--on:#0c1a13}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif}
@@ -41,7 +44,7 @@ nav{padding:6px 6px calc(6px + env(safe-area-inset-bottom));border-radius:24px 2
 nav a{flex-direction:column;gap:3px;border:0;border-radius:18px;font-weight:600}
 nav a.on{background:color-mix(in srgb,var(--green) 16%,transparent)}
 nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-main::after{content:'Versión 8';text-align:center;font-size:11px;color:var(--muted)}
+main::after{content:'Versión 9';text-align:center;font-size:11px;color:var(--muted)}
 .card>b,label{display:block}label.chip{display:inline-flex}
 .card label{margin-top:8px}.card>button{width:100%;margin-top:10px}.card .row{margin-top:10px}.card .row>*{min-width:0}
 input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%}
@@ -68,6 +71,16 @@ input[type=date]{height:46px;padding:0 10px;text-align:center}
 input[type=date]::-webkit-date-and-time-value{text-align:center;margin:0;line-height:44px;min-height:44px}
 .ing .chip{font-size:12px;padding:6px 8px}
 input[type=date]{display:flex;align-items:center;justify-content:center;text-align:center}
+button:disabled{opacity:.6}
+.mal{background:#c0392b;color:#fff}
+.carga{display:flex;align-items:center;justify-content:center;gap:12px;padding:80px 0;color:var(--muted)}
+.carga i{width:22px;height:22px;border-radius:50%;border:3px solid var(--muted);border-top-color:transparent;animation:gira .8s linear infinite}
+@keyframes gira{to{transform:rotate(1turn)}}
+#a,#t,#u{position:fixed;z-index:5;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);border-radius:16px;padding:10px 16px;font-size:14px;text-align:center}
+#a{top:calc(6px + env(safe-area-inset-top));background:var(--card);color:var(--muted);box-shadow:0 4px 16px #0003;padding:6px 14px;font-size:13px;pointer-events:none}
+#t{bottom:calc(92px + env(safe-area-inset-bottom));background:var(--text);color:var(--bg);font-weight:600;box-shadow:0 4px 16px #0003}
+#t.error{background:#c0392b;color:#fff}
+#u{bottom:calc(150px + env(safe-area-inset-bottom));min-height:44px}
 </style></head><body><main id="m"></main><nav id="n" hidden></nav>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="generador.js?v=8"></script><script src="menu.js?v=8"></script><script src="diario.js?v=8"></script><script src="compra.js?v=8"></script><script src="app.js?v=8"></script></body></html>
+<div id="a" role="status" hidden></div><div id="t" role="status" hidden></div><button id="u" hidden>Hay una versión nueva · Actualizar</button>
+<script src="supabase.js?v=9"></script><script src="generador.js?v=9"></script><script src="menu.js?v=9"></script><script src="diario.js?v=9"></script><script src="compra.js?v=9"></script><script src="copia.js?v=9"></script><script src="app.js?v=9"></script></body></html>
