@@ -1,4 +1,20 @@
-const db = supabase.createClient('https://abtwcbyxcvspzwavkrfx.supabase.co','sb_publishable_V7l4UthBhWabwHA6o1JjLA_XL4hjIkH');
+const db = supabase.createClient('https://abtwcbyxcvspzwavkrfx.supabase.co','sb_publishable_V7l4UthBhWabwHA6o1JjLA_XL4hjIkH', {global: {fetch: async (url, opt = {}) => {
+  const lectura = (opt.method || 'GET') === 'GET' && String(url).includes('/rest/'), k = 'datos:' + url;
+  try {
+    const r = await fetch(url, opt);
+    if (lectura && r.ok) try { localStorage.setItem(k, await r.clone().text()); } catch {}
+    return r;
+  } catch (e) {
+    const guardado = lectura && localStorage.getItem(k);
+    if (guardado) return new Response(guardado, {headers: {'Content-Type': 'application/json'}});
+    throw e;
+  }
+}}});
+const sesion = async () => {
+  const {data: {session}} = await db.auth.getSession();
+  if (session) { localStorage.setItem('uid', session.user.id); return session.user.id; }
+  return navigator.onLine ? null : localStorage.getItem('uid');
+};
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const main = h => $('#m').innerHTML = h;
@@ -85,20 +101,21 @@ function exportar(list) {
 async function perfil() {
   const {data: {user}} = await db.auth.getUser();
   const p = ok(await db.from('profiles').select('*').eq('id', user.id).single());
-  main(`<h1>Perfil</h1><label>Nombre<input id="no" value="${esc(p.nombre)}"></label><label>Objetivo<input id="ob" value="${esc(p.objetivo)}"></label><label><input id="ci" type="checkbox" ${p.registra_ciclo ? 'checked' : ''}> Registrar el ciclo menstrual</label><button id="g">Guardar</button><button id="s">Cerrar sesión</button>`);
+  main(`<h1>Perfil</h1><label>Nombre<input id="no" value="${esc(p.nombre)}"></label><label>Objetivo<input id="ob" value="${esc(p.objetivo)}"></label><label><input id="ci" type="checkbox" ${p.registra_ciclo ? 'checked' : ''}> Registrar el ciclo menstrual</label><button id="g">Guardar</button><button class="sec" id="cc">Copia de seguridad completa</button><button class="sec" id="s">Cerrar sesión</button>`);
   $('#g').onclick = async () => {
     const {error} = await db.from('profiles').update({nombre: $('#no').value, objetivo: $('#ob').value, registra_ciclo: $('#ci').checked}).eq('id', user.id);
     error ? fail(error) : alert('Guardado');
   };
-  $('#s').onclick = async () => { await db.auth.signOut(); login(); };
+  $('#cc').onclick = () => copiaCompleta().catch(fail);
+  $('#s').onclick = async () => { localStorage.removeItem('menu-offline'); await db.auth.signOut(); localStorage.clear(); login(); };
 }
 
 async function route() {
-  const {data: {session}} = await db.auth.getSession();
-  if (!session) return login();
+  if (!navigator.onLine) return verOffline();
+  if (!await sesion()) return login();
   const v = location.hash.slice(1) || 'hoy';
   const tabs = ['hoy','semana','diario','compra','progreso'];
-  const on = tabs.includes(v) ? v : /^(dia|semana)=/.test(v) ? 'semana' : 'progreso';
+  const on = tabs.includes(v) ? v : /^(dia|semana)=/.test(v) ? 'semana' : v === 'compra=1' ? 'compra' : 'progreso';
   $('#n').hidden = false;
   $('#n').innerHTML = tabs.map(t => `<a href="#${t}" class="${t === on ? 'on' : ''}"><svg viewBox="0 0 24 24">${NAV[t]}</svg>${t[0].toUpperCase() + t.slice(1)}</a>`).join('');
   if (v === 'catalogo') return catalogo().catch(fail);
@@ -108,9 +125,12 @@ async function route() {
   if (v.startsWith('dia=')) return dia(v.slice(4)).catch(fail);
   if (v === 'diario') return diario().catch(fail);
   if (on === 'progreso') return progreso().catch(fail);
+  if (v.startsWith('compra')) return compra(v === 'compra=1' ? 1 : 0).catch(fail);
+  if (v === 'compra') return compra().catch(fail);
   const fase = {hoy: 4, semana: 4, diario: 5, compra: 6, progreso: 5}[on];
   main(`<h1>${on[0].toUpperCase() + on.slice(1)}</h1><p class="muted">Llegará en la fase ${fase}.</p>${on === 'progreso' ? '<a class="btn" href="#catalogo">Catálogo</a><a class="btn" href="#perfil">Perfil</a>' : ''}`);
 }
 addEventListener('hashchange', route);
-route();
+addEventListener('online', route); addEventListener('offline', route);
+route().then(async () => { if (navigator.onLine && (await db.auth.getSession()).data.session) await guardarOffline(); }).catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

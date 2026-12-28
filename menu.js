@@ -2,7 +2,7 @@ const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-$
 const lunes = f => { const d = new Date(f+'T12:00'); d.setDate(d.getDate() - (d.getDay()+6)%7); return iso(d); };
 const fechas = (sem = 0) => [...Array(7)].map((_, n) => { const d = new Date(lunes(iso(new Date()))+'T12:00'); d.setDate(d.getDate() + 7*sem + n); return iso(d); });
 const bonita = f => new Date(f+'T12:00').toLocaleDateString('es-ES', {weekday:'long', day:'numeric', month:'long'});
-const yo = async () => (await db.auth.getSession()).data.session.user.id;
+const yo = () => sesion();
 const menu = async f => ok(await db.from('weekly_menus').select('*, menu_items(*, menu_overrides(*))').eq('semana', lunes(f)).maybeSingle());
 const ICONOS = {desayuno:'🥣', media_manana:'🍎', comida:'🍲', merienda:'🥜', cena:'🌙'};
 
