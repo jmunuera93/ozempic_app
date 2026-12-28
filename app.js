@@ -107,11 +107,10 @@ async function perfil() {
     error ? fail(error) : alert('Guardado');
   };
   $('#cc').onclick = () => copiaCompleta().catch(fail);
-  $('#s').onclick = async () => { localStorage.removeItem('menu-offline'); await db.auth.signOut(); localStorage.clear(); login(); };
+  $('#s').onclick = async () => { await db.auth.signOut(); localStorage.clear(); login(); };
 }
 
 async function route() {
-  if (!navigator.onLine) return verOffline();
   if (!await sesion()) return login();
   const v = location.hash.slice(1) || 'hoy';
   const tabs = ['hoy','semana','diario','compra','progreso'];
@@ -132,5 +131,5 @@ async function route() {
 }
 addEventListener('hashchange', route);
 addEventListener('online', route); addEventListener('offline', route);
-route().then(async () => { if (navigator.onLine && (await db.auth.getSession()).data.session) await guardarOffline(); }).catch(() => {});
+route().catch(fail);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
