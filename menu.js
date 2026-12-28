@@ -3,6 +3,12 @@ const lunes = f => { const d = new Date(f+'T12:00'); d.setDate(d.getDate() - (d.
 const fechas = (sem = 0) => [...Array(7)].map((_, n) => { const d = new Date(lunes(iso(new Date()))+'T12:00'); d.setDate(d.getDate() + 7*sem + n); return iso(d); });
 const bonita = f => new Date(f+'T12:00').toLocaleDateString('es-ES', {weekday:'long', day:'numeric', month:'long'});
 const menu = async f => ok(await db.from('weekly_menus').select('*, menu_items(*, menu_overrides(*))').eq('semana', lunes(f)).maybeSingle());
+// Avisos de cocinado de una comida: qué hacer de más y qué está ya hecho
+const cuando = x => `la ${x.tipo} del ${new Date(x.fecha + 'T12:00').toLocaleDateString('es-ES', {weekday: 'long'})}`;
+function avisosCocina(enlaces, fecha, tipo) {
+  const es = x => x.fecha === fecha && x.tipo === tipo;
+  return enlaces.flatMap(e => es(e.de) ? [`Haz de más: ${e.texto}, para ${cuando(e.a)}`] : es(e.a) ? [`Aprovecha: ${e.texto} de ${cuando(e.de)}`] : []).map(t => `<p class="cocina">${esc(t)}</p>`).join('');
+}
 const ICONOS = {desayuno:'🥣', media_manana:'🍎', comida:'🍲', merienda:'🥜', cena:'🌙'};
 
 const semana = (sem = 0, op) => { const F = fechas(sem); return ver('semana:' + F[0], async () => {
@@ -36,18 +42,20 @@ function pintarSemana(d, sem, F) {
   });
   $('#g').onclick = () => {
     if (!activas().length) return aviso('El catálogo está vacío.', true);
-    const prop = generar(activas(), F).map(i => libre(i.fecha, i.tipo) ? {...i, meal_id: null, libre: true} : i);
+    const prop = generar(activas(), F, Math.random, libre).map(i => libre(i.fecha, i.tipo) ? {...i, meal_id: null, libre: true} : i);
     propuesta(sem, F, activas(), prop, hay, semanaId);
   };
 }
 
 function propuesta(sem, F, list, prop, hay, semanaId) {
   fija('propuesta', `<h1>Propuesta</h1><small>Cambia lo que quieras. No se guarda hasta que aceptes.</small>${F.map(f => `<div class="card"><b style="text-transform:capitalize">${bonita(f)}</b>${prop.map((i, n) => i.fecha !== f ? '' :
-    `<label style="display:block;margin-top:10px"><small>${ICONOS[i.tipo]} ${label(i.tipo)}</small><select data-n="${n}" style="margin-top:2px"><option value="">Libre</option>${list.filter(m => vale(m, i.tipo)).map(m => `<option value="${m.id}" ${m.id === i.meal_id ? 'selected' : ''}>${esc(m.nombre)}</option>`).join('')}</select></label>`).join('')}</div>`).join('')}<button id="ac">Aceptar menú</button><button class="sec" id="otra">Otra propuesta</button><button class="sec" id="no">Cancelar</button>`);
-  todos('[data-n]').forEach(s => s.onchange = () => { const i = prop[s.dataset.n]; i.meal_id = s.value || null; i.libre = !s.value; });
+    `<label style="display:block;margin-top:10px"><small>${ICONOS[i.tipo]} ${label(i.tipo)}</small><select data-n="${n}" style="margin-top:2px"><option value="">Libre</option>${list.filter(m => vale(m, i.tipo)).map(m => `<option value="${m.id}" ${m.id === i.meal_id ? 'selected' : ''}>${esc(m.nombre)}</option>`).join('')}</select></label><div data-h="${n}"></div>`).join('')}</div>`).join('')}<button id="ac">Aceptar menú</button><button class="sec" id="otra">Otra propuesta</button><button class="sec" id="no">Cancelar</button>`);
+  const cocina = () => { const e = aprovechar(prop, i => receta(i.meal_id)); todos('[data-h]').forEach(h => { const i = prop[h.dataset.h]; h.innerHTML = avisosCocina(e, i.fecha, i.tipo); }); };
+  cocina();
+  todos('[data-n]').forEach(s => s.onchange = () => { const i = prop[s.dataset.n]; i.meal_id = s.value || null; i.libre = !s.value; cocina(); });
   $('#no').onclick = () => semana(sem);
   $('#otra').onclick = () => {
-    const nueva = generar(list, F).map((x, n) => prop[n].libre ? prop[n] : x);
+    const nueva = generar(list, F, Math.random, (f, t) => prop.some(i => i.libre && i.fecha === f && i.tipo === t)).map((x, n) => prop[n].libre ? prop[n] : x);
     propuesta(sem, F, list, nueva, hay, semanaId);
   };
   $('#ac').onclick = e => {
@@ -79,12 +87,14 @@ let abrirNota = null; // comida cuya nota se abre al pintar
 let viendo = null; // persona elegida en «Hoy»; null = yo
 const dia = (f, op) => ver('dia:' + f, async () => {
   const [m, notas, people, sport] = await Promise.all([menu(f), db.from('menu_notas').select('*').eq('fecha', f).order('user_id').order('tipo').then(opcional), db.from('profiles').select('*').order('persona').then(ok), db.from('sport_days').select('user_id').eq('fecha', f).then(ok), cargarRecetas()]);
-  return {items: (m?.menu_items || []).filter(i => i.fecha === f).sort((a, b) => TIPOS.indexOf(a.tipo) - TIPOS.indexOf(b.tipo)), notas, people, sport: sport.map(s => s.user_id).sort()};
+  return {semana: m?.menu_items || [], items: (m?.menu_items || []).filter(i => i.fecha === f).sort((a, b) => TIPOS.indexOf(a.tipo) - TIPOS.indexOf(b.tipo)), notas, people, sport: sport.map(s => s.user_id).sort()};
 }, d => pintarDia(d, f), op);
 function pintarDia(d, f) {
   const {items, people, sport: deporte} = d;
   const id = yo(), list = activas();
   const p = people.find(x => x.id === (viendo || id)) || people[0], sport = deporte.includes(p.id);
+  const enlaces = aprovechar(d.semana || items, it => { const o = it.menu_overrides.find(x => x.user_id === p.id);
+    return (o ? o.fuera_de_casa : it.fuera_de_casa) ? null : receta(o ? o.meal_id : it.meal_id); });
   main(`<a class="btn sec" href="#${lunes(f) === fechas(1)[0] ? 'semana=1' : 'semana'}">‹ Ver la semana</a><h1>${bonita(f)}</h1><div class="row">${people.map(x => `<button data-p="${x.id}" class="${x.id === p.id ? '' : 'sec'}">${esc(x.nombre)}</button>`).join('')}</div>${sport ? '<small>🏃 Día de deporte</small>' : ''}` +
     (items.length ? items.map(it => {
       const o = it.menu_overrides.find(x => x.user_id === p.id);
@@ -94,7 +104,7 @@ function pintarDia(d, f) {
         return `<div class="ing">${esc(i.nombre)} <small>${c.v ?? ''} ${c.v == null ? '' : esc(i.unidad)}${c.est ? ' (estimado)' : ''} ${c.v == null ? esc(i.nota) : ''}</small></div>`; }).join('');
       const nota = notaDe(d.notas, p.id, it, o);
       const sel = p.id !== id ? '' : `<select data-i="${it.id}"><option value="">Cambiar solo para mí…</option><option value="menu">Volver al menú común</option><option value="fuera">Fuera de casa…</option>${list.filter(x => vale(x, it.tipo)).map(x => `<option value="${x.id}">${esc(x.nombre)}</option>`).join('')}</select>`;
-      return `<div class="card meal t-${it.tipo}"><div class="ico">${ICONOS[it.tipo]}</div><div><small>${label(it.tipo)}${o ? ' · cambiado' : ''}</small><b>${fuera ? (o ? 'Fuera de casa' : 'Libre') : esc(r?.nombre || 'Sin receta')}</b>${ings ? `<details><summary>Ingredientes</summary>${ings}</details>` : ''}${nota ? `<p class="nota">${esc(nota)}</p>` : ''}${sel}${p.id !== id ? '' : `<div data-n="${it.tipo}"><button class="txt">${nota ? 'Editar la nota' : fuera ? 'Escribir qué he comido' : 'Anotar un cambio'}</button></div>`}</div></div>`;
+      return `<div class="card meal t-${it.tipo}"><div class="ico">${ICONOS[it.tipo]}</div><div><small>${label(it.tipo)}${o ? ' · cambiado' : ''}</small><b>${fuera ? (o ? 'Fuera de casa' : 'Libre') : esc(r?.nombre || 'Sin receta')}</b>${avisosCocina(enlaces, f, it.tipo)}${ings ? `<details><summary>Ingredientes</summary>${ings}</details>` : ''}${nota ? `<p class="nota">${esc(nota)}</p>` : ''}${sel}${p.id !== id ? '' : `<div data-n="${it.tipo}"><button class="txt">${nota ? 'Editar la nota' : fuera ? 'Escribir qué he comido' : 'Anotar un cambio'}</button></div>`}</div></div>`;
     }).join('') : '<p class="muted">No hay menú para este día.</p><a class="btn" href="#semana">Ir a Semana</a>'));
   todos('[data-p]').forEach(b => b.onclick = () => { viendo = b.dataset.p; pintarDia(d, f); });
   todos('[data-n]').forEach(c => {

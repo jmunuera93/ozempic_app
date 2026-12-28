@@ -1,6 +1,6 @@
 // La app se abre desde la copia guardada en el móvil; cada versión nueva se descarga entera por detrás.
 // Al publicar cambios: subir el número aquí, en index.html (?v= y «Versión») y en VERSION de app.js
-const V = 10, C = 'menus-v' + V;
+const V = 11, C = 'menus-v' + V;
 const APP = ['./', ...['supabase','generador','menu','diario','compra','copia','app'].map(f => `${f}.js?v=${V}`),
   'manifest.webmanifest', 'icon.png', 'figtree-400.woff2', 'figtree-600.woff2', 'figtree-700.woff2', 'bricolage-800.woff2'];
 self.addEventListener('install', e => {

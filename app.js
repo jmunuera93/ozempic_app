@@ -1,4 +1,4 @@
-const VERSION = 10;
+const VERSION = 11;
 const db = supabase.createClient('https://abtwcbyxcvspzwavkrfx.supabase.co','sb_publishable_V7l4UthBhWabwHA6o1JjLA_XL4hjIkH');
 const TOKEN = 'sb-abtwcbyxcvspzwavkrfx-auth-token';
 
