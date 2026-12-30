@@ -1,4 +1,4 @@
-const VERSION = 11;
+const VERSION = 12;
 const db = supabase.createClient('https://abtwcbyxcvspzwavkrfx.supabase.co','sb_publishable_V7l4UthBhWabwHA6o1JjLA_XL4hjIkH');
 const TOKEN = 'sb-abtwcbyxcvspzwavkrfx-auth-token';
 
@@ -10,6 +10,20 @@ const ok = ({data, error}) => { if (error) throw error; return data; };
 // Tablas de la versión 10: si aún no se ha ejecutado su SQL, devuelve null y el resto de la app sigue funcionando
 const sinTabla = e => ['42P01','PGRST205'].includes(e?.code);
 const opcional = r => sinTabla(r.error) ? null : ok(r);
+// Enlace a la elaboración (versión 12): si aún no se ha ejecutado su SQL, la receta se guarda sin él
+const sinColumna = e => ['PGRST204','42703'].includes(e?.code);
+const FALTA_ENLACE = 'falta ejecutar base-de-datos-v12.sql en Supabase para guardar los enlaces.';
+const enlaceValido = s => typeof s === 'string' && /^https?:\/\/[^\s]+$/i.test(s.trim()) ? s.trim() : null;
+const elaboracion = r => enlaceValido(r?.enlace) ? `<a class="btn sec" style="margin-top:10px" href="${esc(enlaceValido(r.enlace))}" target="_blank" rel="noopener noreferrer">Ver elaboración</a>` : '';
+let faltaEnlace = false;
+async function conEnlace(datos, enviar) {
+  faltaEnlace = false;
+  const r = await enviar(datos);
+  if (!('enlace' in datos) || !sinColumna(r.error)) return r;
+  const {enlace, ...resto} = datos;
+  faltaEnlace = !!enlace;
+  return enviar(resto);
+}
 const NAV = {hoy:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.500 19 5"/>',
   semana:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   diario:'<path d="M5 4a2 2 0 0 1 2-2h12v18H7a2 2 0 0 0-2 2zM9 7h6M9 11h6"/>',
@@ -151,17 +165,26 @@ function login() {
 }
 
 // ---------- Catálogo ----------
-const catalogo = op => ver('catalogo', async () => { await cargarRecetas(true); return recetas.length; }, pintarCatalogo, op);
+let elegidas = null; // recetas marcadas para borrar; null = no se está eligiendo
+const catalogo = op => { elegidas = null; return ver('catalogo', async () => { await cargarRecetas(true); return recetas.length; }, pintarCatalogo, op); };
 function pintarCatalogo() {
   const retiradas = recetas.filter(r => !r.tipos_comida.length);
-  main(`<h1>Catálogo</h1><small>${activas().length} recetas</small><label class="btn">Importar JSON<input id="f" type="file" accept=".json,application/json" hidden></label><button id="x">Exportar recetas</button><button id="nr">Nueva receta</button><div id="prev"></div><input id="q" placeholder="Buscar receta"><div id="l" style="display:grid;gap:8px"></div>`);
-  const ficha = m => `<details class="card"><summary>${esc(m.nombre)}</summary><small>${m.tipos_comida.map(label).join(', ')}</small>${m.meal_ingredients.map(i =>
-    `<div>${esc(i.nombre)} <small>${[i.p1_normal, i.p2_normal].map(v => v ?? '—').join(' / ')} ${esc(i.unidad)} ${esc(i.nota)}${i.p2_estimada ? ' (2.ª estimada)' : ''}</small></div>`).join('')}<button data-e="${m.id}">Editar</button></details>`;
+  main(`<h1>Catálogo</h1><small>${activas().length} recetas</small><label class="btn">Importar JSON<input id="f" type="file" accept=".json,application/json" hidden></label><button id="x">Exportar recetas</button><button id="nr">Nueva receta</button><button class="sec" id="eb">Elegir recetas para borrar</button><div id="prev"></div><div class="row" id="bb" style="position:sticky;top:calc(8px + env(safe-area-inset-top));z-index:2" hidden><button class="sec" id="ca">Cancelar</button><button class="mal" id="bv"></button></div><input id="q" placeholder="Buscar receta"><div id="l" style="display:grid;gap:8px"></div>`);
+  const ficha = m => elegidas ? `<label class="card" style="display:flex;flex-direction:row;align-items:center;gap:12px;margin:0"><input type="checkbox" style="flex:none" data-b="${m.id}" ${elegidas.has(String(m.id)) ? 'checked' : ''}><span>${esc(m.nombre)}<br><small>${m.tipos_comida.map(label).join(', ') || 'retirada'}</small></span></label>` : `<details class="card"><summary>${esc(m.nombre)}</summary><small>${m.tipos_comida.map(label).join(', ')}</small>${m.meal_ingredients.map(i =>
+    `<div>${esc(i.nombre)} <small>${[i.p1_normal, i.p2_normal].map(v => v ?? '—').join(' / ')} ${esc(i.unidad)} ${esc(i.nota)}${i.p2_estimada ? ' (2.ª estimada)' : ''}</small></div>`).join('')}${elaboracion(m)}<div class="row" style="margin-top:10px"><button data-e="${m.id}">Editar</button><button class="mal" data-d="${m.id}">Borrar</button></div></details>`;
   const paint = () => { const q = norm($('#q').value), sel = l => l.filter(m => norm(m.nombre).includes(q)).map(ficha).join(''), r = sel(retiradas);
     $('#l').innerHTML = sel(activas()) + (r ? `<small>Retiradas: no salen en los menús. Para recuperar una, edítala y marca un tipo de comida.</small>${r}` : ''); };
-  $('#q').oninput = paint; paint();
+  const barra = () => { $('#bb').hidden = !elegidas; $('#eb').hidden = !!elegidas; $('#bv').disabled = !elegidas?.size; $('#bv').textContent = elegidas?.size ? `Borrar ${elegidas.size}` : 'Marca alguna'; };
+  $('#q').oninput = paint; paint(); barra();
+  $('#eb').onclick = () => { elegidas = new Set(); paint(); barra(); };
+  $('#ca').onclick = () => { elegidas = null; paint(); barra(); };
+  $('#bv').onclick = async e => { await quitarRecetas([...elegidas].map(id => recetas.find(r => String(r.id) === id)).filter(Boolean), e.target); if ($('#bb')) barra(); };
+  $('#l').onchange = e => { const id = e.target.dataset.b; if (!id || !elegidas) return; e.target.checked ? elegidas.add(id) : elegidas.delete(id); barra(); };
   $('#nr').onclick = () => editar();
-  $('#l').onclick = e => e.target.dataset.e && editar(receta(e.target.dataset.e));
+  $('#l').onclick = e => {
+    const {e: ed, d} = e.target.dataset, r = id => recetas.find(r => String(r.id) === id);
+    if (ed) editar(r(ed)); else if (d) quitarRecetas([r(d)], e.target);
+  };
   $('#x').onclick = () => exportar(activas());
   $('#f').onchange = e => e.target.files[0] && preview(e.target.files[0], recetas).catch(fail);
 }
@@ -172,23 +195,35 @@ async function preview(file, list) {
   if (Array.isArray(data?.meals)) throw Error('esto es una copia completa. Se restaura desde Perfil.');
   if (!Array.isArray(data?.recetas)) throw Error('el archivo no tiene una lista de recetas.');
   turno++; actual = null;
-  const seen = new Set(list.map(m => norm(m.nombre))), nuevas = [];
+  const seen = new Set(list.map(m => norm(m.nombre))), nuevas = [], enlazar = [];
   let dup = 0, bad = 0;
   for (const r of data.recetas) {
     if (!r.nombre?.trim() || !r.tipos_comida?.length || !r.tipos_comida.every(t => TIPOS.includes(t)) || !Array.isArray(r.ingredientes) || !r.ingredientes.every(i => i.nombre)) bad++;
-    else if (seen.has(norm(r.nombre))) dup++;
+    else if (seen.has(norm(r.nombre))) {
+      dup++;
+      const ya = list.find(m => norm(m.nombre) === norm(r.nombre));
+      if (ya && !ya.enlace && enlaceValido(r.enlace)) enlazar.push({id: ya.id, enlace: enlaceValido(r.enlace)});
+    }
     else { seen.add(norm(r.nombre)); nuevas.push(r); }
   }
-  $('#prev').innerHTML = `<div class="card">Nuevas: ${nuevas.length}. Duplicadas: ${dup}. Con errores: ${bad}.<br><small>${nuevas.map(r => esc(r.nombre)).join('<br>')}</small>${nuevas.length ? '<button id="ok">Guardar las nuevas</button>' : ''}</div>`;
-  if (nuevas.length) $('#ok').onclick = async e => {
-    await ocupado(e.target, () => escribir(async () => { for (const r of nuevas) await guardar(r); aviso('Recetas guardadas'); }));
+  $('#prev').innerHTML = `<div class="card">Nuevas: ${nuevas.length}. Duplicadas: ${dup}. Con errores: ${bad}.${enlazar.length ? ` Repetidas a las que se añade el enlace: ${enlazar.length}.` : ''}<br><small>${nuevas.map(r => esc(r.nombre)).join('<br>')}</small>${nuevas.length || enlazar.length ? `<button id="ok">${nuevas.length ? 'Guardar las nuevas' : 'Añadir los enlaces'}</button>` : ''}</div>`;
+  if (nuevas.length || enlazar.length) $('#ok').onclick = async e => {
+    await ocupado(e.target, () => escribir(async () => { let falta = false;
+      for (const r of nuevas) { await guardar(r); falta ||= faltaEnlace; }
+      for (const x of enlazar) {
+        const {error} = await db.from('meals').update({enlace: x.enlace}).eq('id', x.id);
+        if (sinColumna(error)) { falta = true; break; }
+        if (error) throw error;
+      }
+      falta ? aviso(`${nuevas.length ? 'Recetas guardadas sin enlace' : 'Enlaces sin guardar'}: ${FALTA_ENLACE}`, true) : aviso(nuevas.length ? 'Recetas guardadas' : 'Enlaces añadidos'); }));
     catalogo({fresco: true});
   };
 }
 
 async function guardar(r) {
-  const {id} = ok(await db.from('meals').insert({nombre: r.nombre.trim(), tipos_comida: r.tipos_comida, origen: r.origen,
-    calorias: r.calorias, proteinas_g: r.macros?.proteinas_g, hidratos_g: r.macros?.hidratos_g, grasas_g: r.macros?.grasas_g}).select().single());
+  const {id} = ok(await conEnlace({nombre: r.nombre.trim(), tipos_comida: r.tipos_comida, origen: r.origen,
+    calorias: r.calorias, proteinas_g: r.macros?.proteinas_g, hidratos_g: r.macros?.hidratos_g, grasas_g: r.macros?.grasas_g, enlace: enlaceValido(r.enlace)},
+    x => db.from('meals').insert(x).select().single()));
   const rows = r.ingredientes.map(i => {
     const row = {meal_id: id, nombre: i.nombre, unidad: i.unidad, categoria: i.categoria_compra ?? null, p2_estimada: !!i.persona_2_estimada};
     const notas = i.nota ? [i.nota] : [];
@@ -210,7 +245,7 @@ function descargar(texto, nombre, type = 'application/json') {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 function exportar(list) {
-  const out = list.map(m => ({nombre: m.nombre, tipos_comida: m.tipos_comida, origen: m.origen, calorias: m.calorias,
+  const out = list.map(m => ({nombre: m.nombre, tipos_comida: m.tipos_comida, origen: m.origen, enlace: m.enlace ?? null, calorias: m.calorias,
     macros: {proteinas_g: m.proteinas_g, hidratos_g: m.hidratos_g, grasas_g: m.grasas_g},
     ingredientes: m.meal_ingredients.map(i => ({nombre: i.nombre, unidad: i.unidad, categoria_compra: i.categoria, nota: i.nota, persona_2_estimada: i.p2_estimada,
       cantidades: {persona_1: {normal: i.p1_normal, deporte: i.p1_deporte}, persona_2: {normal: i.p2_normal, deporte: i.p2_deporte}}}))}));

@@ -104,7 +104,7 @@ function pintarDia(d, f) {
         return `<div class="ing">${esc(i.nombre)} <small>${c.v ?? ''} ${c.v == null ? '' : esc(i.unidad)}${c.est ? ' (estimado)' : ''} ${c.v == null ? esc(i.nota) : ''}</small></div>`; }).join('');
       const nota = notaDe(d.notas, p.id, it, o);
       const sel = p.id !== id ? '' : `<select data-i="${it.id}"><option value="">Cambiar solo para mí…</option><option value="menu">Volver al menú común</option><option value="fuera">Fuera de casa…</option>${list.filter(x => vale(x, it.tipo)).map(x => `<option value="${x.id}">${esc(x.nombre)}</option>`).join('')}</select>`;
-      return `<div class="card meal t-${it.tipo}"><div class="ico">${ICONOS[it.tipo]}</div><div><small>${label(it.tipo)}${o ? ' · cambiado' : ''}</small><b>${fuera ? (o ? 'Fuera de casa' : 'Libre') : esc(r?.nombre || 'Sin receta')}</b>${avisosCocina(enlaces, f, it.tipo)}${ings ? `<details><summary>Ingredientes</summary>${ings}</details>` : ''}${nota ? `<p class="nota">${esc(nota)}</p>` : ''}${sel}${p.id !== id ? '' : `<div data-n="${it.tipo}"><button class="txt">${nota ? 'Editar la nota' : fuera ? 'Escribir qué he comido' : 'Anotar un cambio'}</button></div>`}</div></div>`;
+      return `<div class="card meal t-${it.tipo}"><div class="ico">${ICONOS[it.tipo]}</div><div><small>${label(it.tipo)}${o ? ' · cambiado' : ''}</small><b>${fuera ? (o ? 'Fuera de casa' : 'Libre') : esc(r?.nombre || 'Sin receta')}</b>${avisosCocina(enlaces, f, it.tipo)}${ings ? `<details><summary>Ingredientes</summary>${ings}</details>` : ''}${fuera ? '' : elaboracion(r)}${nota ? `<p class="nota">${esc(nota)}</p>` : ''}${sel}${p.id !== id ? '' : `<div data-n="${it.tipo}"><button class="txt">${nota ? 'Editar la nota' : fuera ? 'Escribir qué he comido' : 'Anotar un cambio'}</button></div>`}</div></div>`;
     }).join('') : '<p class="muted">No hay menú para este día.</p><a class="btn" href="#semana">Ir a Semana</a>'));
   todos('[data-p]').forEach(b => b.onclick = () => { viendo = b.dataset.p; pintarDia(d, f); });
   todos('[data-n]').forEach(c => {
@@ -138,10 +138,12 @@ function pintarDia(d, f) {
 
 function editar(r) {
   const old = r?.meal_ingredients || [];
-  fija('editar', `<h1>${r ? 'Editar' : 'Nueva'} receta</h1><input id="no" placeholder="Nombre" value="${esc(r?.nombre)}">${TIPOS.map(t => `<label><input type="checkbox" value="${t}" ${r?.tipos_comida.includes(t) ? 'checked' : ''}> ${label(t)}</label>`).join('')}<small>Un ingrediente por línea: nombre; unidad; cantidad persona 1; cantidad persona 2</small><textarea id="in" rows="8" style="font:inherit">${esc(old.map(i => [i.nombre, i.unidad, i.p1_normal, i.p2_normal].map(v => v ?? '').join('; ')).join('\n'))}</textarea><button id="g">Guardar receta</button><a class="btn sec" href="#catalogo">Cancelar</a>${r ? '<button class="mal" id="bo">Borrar receta</button>' : ''}`);
-  if (r) $('#bo').onclick = e => borrarReceta(r, e.target);
+  fija('editar', `<h1>${r ? 'Editar' : 'Nueva'} receta</h1><input id="no" placeholder="Nombre" value="${esc(r?.nombre)}">${TIPOS.map(t => `<label><input type="checkbox" value="${t}" ${r?.tipos_comida.includes(t) ? 'checked' : ''}> ${label(t)}</label>`).join('')}<input id="en" type="url" inputmode="url" placeholder="Enlace a la elaboración (opcional)" value="${esc(r?.enlace)}"><small>Un ingrediente por línea: nombre; unidad; cantidad persona 1; cantidad persona 2</small><textarea id="in" rows="8" style="font:inherit">${esc(old.map(i => [i.nombre, i.unidad, i.p1_normal, i.p2_normal].map(v => v ?? '').join('; ')).join('\n'))}</textarea><button id="g">Guardar receta</button><a class="btn sec" href="#catalogo">Cancelar</a>${r ? '<button class="mal" id="bo">Borrar receta</button>' : ''}`);
+  if (r) $('#bo').onclick = e => quitarRecetas([r], e.target);
   $('#g').onclick = e => {
     const nombre = $('#no').value.trim(), tipos = [...document.querySelectorAll('input[type=checkbox]:checked')].map(c => c.value);
+    const enlace = $('#en').value.trim();
+    if (enlace && !enlaceValido(enlace)) return aviso('El enlace debe empezar por https://', true);
     const num = s => s ? Number(s.replace(',', '.')) : null;
     const rows = $('#in').value.split('\n').filter(l => l.trim()).map(l => {
       const [n, u, a, b] = l.split(';').map(s => s.trim());
@@ -151,29 +153,43 @@ function editar(r) {
     });
     if (!nombre || !tipos.length || rows.some(x => !x.nombre || Number.isNaN(x.p1_normal) || Number.isNaN(x.p2_normal))) return aviso('Revisa el nombre, el tipo de comida y las cantidades (solo números).', true);
     ocupado(e.target, async () => { await escribir(async () => {
-      const meal = ok(await db.from('meals').upsert({...(r && {id: r.id}), nombre, tipos_comida: tipos, origen: r?.origen || 'propia'}).select().single());
+      const meal = ok(await conEnlace({...(r && {id: r.id}), nombre, tipos_comida: tipos, origen: r?.origen || 'propia', enlace: enlace || null}, x => db.from('meals').upsert(x).select().single()));
       if (rows.length) ok(await db.from('meal_ingredients').insert(rows.map(x => ({...x, meal_id: meal.id}))));
       if (old.length) ok(await db.from('meal_ingredients').delete().in('id', old.map(i => i.id)));
-    }); aviso('Receta guardada'); catalogo({fresco: true}); });
+    }); faltaEnlace ? aviso('Receta guardada sin el enlace: ' + FALTA_ENLACE, true) : aviso('Receta guardada'); catalogo({fresco: true}); });
   };
 }
 // Una receta ya usada en menús o valoraciones se retira en vez de borrarse, para no perder el historial
-async function borrarReceta(r, boton) {
+async function quitarRecetas(lista, boton) {
   await ocupado(boton, async () => {
-    const usos = await Promise.all(['menu_items','menu_overrides','meal_feedback'].map(t => db.from(t).select('meal_id').eq('meal_id', r.id).limit(1).then(ok)));
-    if (usos.some(u => u.length)) {
-      if (!r.tipos_comida.length) return aviso('Ya está retirada. No se borra porque aparece en tu historial.', true);
-      if (!confirm(`«${r.nombre}» aparece en menús o valoraciones anteriores. Se retirará: no saldrá en menús nuevos y tu historial se conserva. ¿Seguir?`)) return;
-      if (!await escribir(async () => ok(await db.from('meals').update({tipos_comida: []}).eq('id', r.id).select('id')).length)) throw Error('no se ha podido retirar la receta.');
-      aviso('Receta retirada');
-    } else {
-      if (!confirm(`¿Borrar «${r.nombre}»? No se puede deshacer.`)) return;
+    const usada = new Set();
+    for (const grupo of trozos(lista, 10)) await Promise.all(grupo.flatMap(r => ['menu_items','menu_overrides','meal_feedback'].map(async t => {
+      if (ok(await db.from(t).select('meal_id').eq('meal_id', r.id).limit(1)).length) usada.add(r.id);
+    })));
+    const borrar = lista.filter(r => !usada.has(r.id)), retirar = lista.filter(r => usada.has(r.id) && r.tipos_comida.length);
+    if (!borrar.length && !retirar.length) return aviso(lista.length > 1 ? 'Ya están retiradas. No se borran porque aparecen en tu historial.' : 'Ya está retirada. No se borra porque aparece en tu historial.', true);
+    const nombres = l => l.slice(0, 12).map(r => '• ' + r.nombre).join('\n') + (l.length > 12 ? `\n… y ${l.length - 12} más` : '');
+    if (!confirm([borrar.length && `Se borrarán para siempre (${borrar.length}):\n${nombres(borrar)}`,
+      retirar.length && `Se retirarán (${retirar.length}), porque aparecen en menús o valoraciones: no saldrán en menús nuevos y tu historial se conserva.\n${nombres(retirar)}`, '¿Seguir?'].filter(Boolean).join('\n\n'))) return;
+    let hechas = 0, retiradas = 0;
+    const retira = async r => {
+      if (!ok(await db.from('meals').update({tipos_comida: []}).eq('id', r.id).select('id')).length) throw Error(`no se ha podido retirar «${r.nombre}».`);
+      retiradas++;
+    };
+    try {
       await escribir(async () => {
-        ok(await db.from('meal_ingredients').delete().eq('meal_id', r.id));
-        if (!ok(await db.from('meals').delete().eq('id', r.id).select('id')).length) throw Error('no se ha podido borrar la receta.');
+        for (const r of retirar) await retira(r);
+        for (const r of borrar) {
+          const ings = ok(await db.from('meal_ingredients').delete().eq('meal_id', r.id).select());
+          const {data, error} = await db.from('meals').delete().eq('id', r.id).select('id');
+          if (!error && data.length) { hechas++; continue; }
+          // No se ha borrado: se devuelven sus ingredientes. Si la usa algo que esta cuenta no ve (23503), se retira
+          if (ings.length) ok(await db.from('meal_ingredients').insert(ings));
+          if (error?.code !== '23503') throw error || Error(`no se ha podido borrar «${r.nombre}».`);
+          await retira(r);
+        }
       });
-      aviso('Receta borrada');
-    }
-    catalogo({fresco: true});
+      aviso([hechas && `${hechas} ${hechas === 1 ? 'receta borrada' : 'recetas borradas'}`, retiradas && `${retiradas} ${retiradas === 1 ? 'retirada' : 'retiradas'}`].filter(Boolean).join(' y '));
+    } finally { catalogo({fresco: true}); }
   }, 'Un momento…');
 }
