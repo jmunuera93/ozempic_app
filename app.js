@@ -1,4 +1,4 @@
-const VERSION = 14;
+const VERSION = 15;
 const db = supabase.createClient('https://abtwcbyxcvspzwavkrfx.supabase.co','sb_publishable_V7l4UthBhWabwHA6o1JjLA_XL4hjIkH');
 const TOKEN = 'sb-abtwcbyxcvspzwavkrfx-auth-token';
 
@@ -169,7 +169,8 @@ let elegidas = null; // recetas marcadas para borrar; null = no se está eligien
 const catalogo = op => { elegidas = null; return ver('catalogo', async () => { await cargarRecetas(true); return recetas.length; }, pintarCatalogo, op); };
 function pintarCatalogo() {
   const retiradas = recetas.filter(r => !r.tipos_comida.length);
-  main(`<h1>Catálogo</h1><small>${activas().length} recetas</small><label class="btn">Importar JSON<input id="f" type="file" accept=".json,application/json" hidden></label><button id="x">Exportar recetas</button><button id="nr">Nueva receta</button><button class="sec" id="eb">Elegir recetas para borrar</button><div id="prev"></div><div class="row" id="bb" style="position:sticky;top:calc(8px + env(safe-area-inset-top));z-index:2" hidden><button class="sec" id="ca">Cancelar</button><button class="mal" id="bv"></button></div><input id="q" placeholder="Buscar receta"><div id="l" style="display:grid;gap:8px"></div>`);
+  const porConcretar = recetas.map(r => ({r, c: concretar(r)})).filter(x => x.c);
+  main(`<h1>Catálogo</h1><small>${activas().length} recetas</small>${porConcretar.length ? `<div class="card"><b>Quitar repetidos de la compra</b><small>${cuantos(porConcretar.length, 'receta lleva', 'recetas llevan')} ingredientes como «fruta», «verduras» o «claras», que salen en la compra junto a otros casi iguales. Se cambian por productos concretos; el plato sigue siendo el mismo.</small><details><summary>Ver los cambios</summary>${porConcretar.map(({r, c}) => `<p style="margin:10px 0 0">${esc(r.nombre)}${c.cambios.map(([de, a]) => `<br><small>${esc(de)} → ${esc(a)}</small>`).join('')}</p>`).join('')}</details><button id="co">Cambiar ${cuantos(porConcretar.length, 'receta', 'recetas')}</button></div>` : ''}<label class="btn">Importar JSON<input id="f" type="file" accept=".json,application/json" hidden></label><button id="x">Exportar recetas</button><button id="nr">Nueva receta</button><button class="sec" id="eb">Elegir recetas para borrar</button><div id="prev"></div><div class="row" id="bb" style="position:sticky;top:calc(8px + env(safe-area-inset-top));z-index:2" hidden><button class="sec" id="ca">Cancelar</button><button class="mal" id="bv"></button></div><input id="q" placeholder="Buscar receta"><div id="l" style="display:grid;gap:8px"></div>`);
   const ficha = m => elegidas ? `<label class="card" style="display:flex;flex-direction:row;align-items:center;gap:12px;margin:0"><input type="checkbox" style="flex:none" data-b="${m.id}" ${elegidas.has(String(m.id)) ? 'checked' : ''}><span>${esc(m.nombre)}<br><small>${m.tipos_comida.map(label).join(', ') || 'retirada'}</small></span></label>` : `<details class="card"><summary>${esc(m.nombre)}</summary><small>${m.tipos_comida.map(label).join(', ')}</small>${m.meal_ingredients.map(i =>
     `<div>${esc(i.nombre)} <small>${[i.p1_normal, i.p2_normal].map(v => v ?? '—').join(' / ')} ${esc(i.unidad)} ${esc(i.nota)}${i.p2_estimada ? ' (2.ª estimada)' : ''}</small></div>`).join('')}${elaboracion(m)}<div class="row" style="margin-top:10px"><button data-e="${m.id}">Editar</button><button class="mal" data-d="${m.id}">Borrar</button></div></details>`;
   const paint = () => { const q = norm($('#q').value), sel = l => l.filter(m => norm(m.nombre).includes(q)).map(ficha).join(''), r = sel(retiradas);
@@ -180,6 +181,10 @@ function pintarCatalogo() {
   $('#ca').onclick = () => { elegidas = null; paint(); barra(); };
   $('#bv').onclick = async e => { await quitarRecetas([...elegidas].map(id => recetas.find(r => String(r.id) === id)).filter(Boolean), e.target); if ($('#bb')) barra(); };
   $('#l').onchange = e => { const id = e.target.dataset.b; if (!id || !elegidas) return; e.target.checked ? elegidas.add(id) : elegidas.delete(id); barra(); };
+  if ($('#co')) $('#co').onclick = async e => {
+    await ocupado(e.target, async () => { await escribir(() => guardarConcretadas(porConcretar)); aviso('Recetas cambiadas'); });
+    catalogo({fresco: true});
+  };
   $('#nr').onclick = () => editar();
   $('#l').onclick = e => {
     const {e: ed, d} = e.target.dataset, r = id => recetas.find(r => String(r.id) === id);

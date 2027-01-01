@@ -64,6 +64,62 @@ function medida(clave, unidad) {
   const u = singular(llano(unidad));
   return EQUIVALE[clave]?.[u] || UNIDADES[u] || UNIDADES[llano(unidad)] || [u, 1];
 }
+// ---------- Concretar ingredientes ----------
+// Cambia en las recetas lo genérico o casi repetido por productos concretos que ya salen en otras.
+// [qué, palabras del nombre, cantidad de una ración, [[producto, unidad, cantidad por ración], …]]
+const CONCRETAR = [
+  ['clara', /./, {g: 100, ml: 100, ud: 2}, [['Huevos', 'ud', 1]]],
+  ['fruta', /./, {g: 180, ud: 1}, [['Manzana', 'ud', 1]]],
+  ['verdura', /asar|horno/, {g: 200}, [['Berenjena', 'ud', .5], ['Calabacín', 'ud', .5]]],
+  ['verdura', /sopa|caldo/, {g: 200}, [['Zanahoria', 'ud', 1], ['Puerro', 'ud', .5]]],
+  ['verdura', /crema|pure/, {g: 250}, [['Calabacín', 'ud', 1], ['Puerro', 'ud', .5]]],
+  ['verdura', /./, {g: 200}, [['Calabacín', 'ud', .5], ['Pimiento rojo', 'ud', .5]]],
+  ['pimiento', /./, {g: 150, ud: 1}, [['Pimiento rojo', 'ud', 1]]]];
+const PESA = {huevo: 60, manzana: 180, berenjena: 300, calabacin: 250, zanahoria: 80, puerro: 150, 'pimiento rojo': 150}; // g por pieza
+const CANTIDADES = ['p1_normal', 'p1_deporte', 'p2_normal', 'p2_deporte'];
+// Devuelve {cambios, quitar, poner} o null si la receta ya está bien
+function concretar(r) {
+  const quitar = [], poner = [], cambios = [], plato = llano(r.nombre);
+  let lista = [...r.meal_ingredients];
+  for (const i of r.meal_ingredients) {
+    const clave = producto(i.nombre).clave, x = CONCRETAR.find(x => x[0] === clave && x[1].test(llano(i.nombre)));
+    // Si las claras dan nombre al plato, son lo principal y no se tocan
+    if (!x || (clave === 'clara' && /\bclaras?\b/.test(plato))) continue;
+    const [u, por] = medida(clave, i.unidad), racion = x[2][u];
+    lista = lista.filter(y => y !== i);
+    if (i.id) quitar.push(i.id);
+    for (const [nombre, unidad, cuanto] of x[3]) {
+      const n = {nombre, unidad, categoria: null, nota: `Antes: ${i.nombre}`, p2_estimada: true};
+      for (const k of CANTIDADES) {
+        const v = i[k];
+        n[k] = v == null ? (k.endsWith('normal') ? cuanto : null) : !+v ? 0 : Math.max(.5, Math.round((racion ? v * por / racion : 1) * cuanto * 2) / 2);
+      }
+      const k = producto(nombre).clave, ya = lista.find(y => producto(y.nombre).clave === k);
+      if (!ya) { lista.push(n); poner.push(n); continue; }
+      // La receta ya lo lleva: se suma a esa línea
+      const {id, ...suma} = ya, [uy, pory] = medida(k, ya.unidad), pieza = uy === 'g' ? PESA[k] / pory : 1;
+      if (ya.p1_normal == null && ya.p2_normal == null) Object.assign(suma, {unidad, ...Object.fromEntries(CANTIDADES.map(q => [q, n[q]]))});
+      else for (const p of ['p1', 'p2']) {
+        const a = ya[p + '_normal'], b = ya[p + '_deporte'], an = n[p + '_normal'], bn = n[p + '_deporte'] ?? an;
+        suma[p + '_normal'] = (+a || 0) + an * pieza;
+        suma[p + '_deporte'] = b == null && n[p + '_deporte'] == null ? null : +(b ?? a ?? 0) + bn * pieza;
+      }
+      lista[lista.indexOf(ya)] = suma;
+      const p = poner.indexOf(ya); p < 0 ? poner.push(suma) : poner[p] = suma;
+      if (id) quitar.push(id);
+    }
+    cambios.push([i.nombre, x[3].map(y => y[0].toLowerCase()).join(' y ')]);
+  }
+  return cambios.length ? {cambios, quitar, poner} : null;
+}
+// Primero se añade lo nuevo y después se quita lo antiguo: si falla a medias, no se pierde ningún ingrediente
+async function guardarConcretadas(lista) {
+  for (const {r, c} of lista) {
+    const nuevas = ok(await db.from('meal_ingredients').insert(c.poner.map(x => ({...x, meal_id: r.id}))).select('id'));
+    const {error} = await db.from('meal_ingredients').delete().in('id', c.quitar);
+    if (error) { await db.from('meal_ingredients').delete().in('id', nuevas.map(x => x.id)); throw error; }
+  }
+}
 // «Fruta» vale por cualquier pieza: si la lista ya lleva una fruta concreta, se suma a ella en vez de salir aparte. Igual con «yogur»
 const COMODINES = [['fruta', /^(platano|manzana|pera|kiwi|mandarina|naranja|nectarina|melocoton|paraguayo|ciruela|albaricoque|mango|caqui|pomelo)\b/, x => x.partes.ud || !Object.keys(x.partes).length],
   ['yogur', /^yogur (griego|natural)$/, x => x.partes.g || !Object.keys(x.partes).length]];
@@ -242,4 +298,4 @@ function pintarHabituales(rows) {
   todos('[data-p]').forEach(b => b.onclick = () => { const p = rows[b.dataset.p]; hacer(b, () => tabla().update({activo: !p.activo}).eq('id', p.id).select('id'), p.activo ? 'En pausa: no saldrá en la lista' : 'Vuelve a salir en la lista'); });
   todos('[data-x]').forEach(b => b.onclick = () => { const p = rows[b.dataset.x]; if (confirm(`¿Borrar «${p.nombre}» de los habituales?`)) hacer(b, () => tabla().delete().eq('id', p.id).select('id'), 'Producto borrado'); });
 }
-if (typeof module !== 'undefined') module.exports = {sumar, categoria, conFijos, grupoFijo, producto};
+if (typeof module !== 'undefined') module.exports = {sumar, categoria, conFijos, grupoFijo, producto, concretar};
