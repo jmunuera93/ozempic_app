@@ -178,7 +178,7 @@ const enUnidad = (u, v) => u === 'g' && v >= 1000 ? cifra(v / 1000) + ' kg' : u 
 const enTexto = partes => Object.entries(partes).filter(x => x[1] > 0).map(([u, v]) => enUnidad(u, comprable(u, v))).join(' + ');
 
 // Básicos que duran mucho: aunque salgan en las recetas, no entran en la compra. Se apuntan a mano cuando se acaban
-const BASICOS = /^(sal|azucar|edulcorante|stevia|sirope|pimienta|oregano|comino|curcuma|curry|canela|pimenton|nuez moscada|laurel|tomillo|romero|clavo|cayena|guindilla|eneldo|hierba provenzal|vainilla|bicarbonato|levadura|aove|aceite|vinagre|salsa (de soja|picante)|sriracha|tabasco|mostaza|miel|sesamo|chia|semilla|miso|pasta de miso)\b|\bespecia\b|\ben polvo$/;
+const BASICOS = /^(sal|azucar|edulcorante|stevia|sirope|pimienta|oregano|comino|curcuma|curry|canela|pimenton|nuez moscada|laurel|tomillo|romero|clavo|cayena|guindilla|eneldo|hierba provenzal|vainilla|bicarbonato|levadura|aove|aceite|vinagre|salsa (de soja|picante)|sriracha|tabasco|mostaza|miel|sesamo|chia|semilla|miso|pasta de miso|ajo|(hoja de )?(albahaca|perejil|cilantro|menta|hierbabuena|cebollino|salvia)|hierba|jengibre|alga|crema de cacahuete|mantequilla de cacahuete|tahini|pepinillo|alcaparra|cacao|cafe|te|infusion)\b|\bespecia\b|\ben polvo$/;
 const esBasico = clave => BASICOS.test(clave);
 const MANUAL = 'manual'; // unidad con la que se guarda en shopping_checks lo apuntado a mano para una semana
 
