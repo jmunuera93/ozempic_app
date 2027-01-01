@@ -120,6 +120,7 @@ main:has(.fijo)~#t{bottom:calc(150px + env(safe-area-inset-bottom))}
 .pr.ok .emo::after{content:'✓';position:absolute;right:-7px;bottom:-5px;width:24px;height:24px;border-radius:50%;background:var(--green);color:var(--on);font:700 15px/24px system-ui;text-align:center}
 .avance>div:first-child{display:flex;justify-content:space-between;align-items:baseline;gap:10px}.avance b{font-size:18px}
 .barra{height:12px;border-radius:9px;background:var(--bg);overflow:hidden}.barra i{display:block;height:100%;border-radius:9px;background:var(--green);transition:width .25s}
+.anadir{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}.card .anadir>*{margin:0}
 .medidas{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .medidas .tog{flex-direction:column;align-items:flex-start;gap:2px;padding:12px 10px;border-radius:16px}.medidas .tog b{font-size:20px}.medidas .tog i{font:400 13px 'Figtree',system-ui}.medidas .tog small{font-size:12px;font-weight:400;color:inherit}
 @media(prefers-reduced-motion:reduce){.barra i{transition:none}}
