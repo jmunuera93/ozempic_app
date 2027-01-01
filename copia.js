@@ -1,6 +1,6 @@
 // Copia completa: descargar y restaurar
 const TABLAS = {profiles: 'id', meals: 'id', meal_ingredients: 'id', weekly_menus: 'id', menu_items: 'id', menu_overrides: 'user_id,menu_item_id', sport_days: 'user_id,fecha',
-  meal_feedback: 'user_id,fecha,tipo', daily_logs: 'user_id,fecha', cycle_log: 'user_id,inicio', weight_log: 'user_id,fecha', shopping_checks: 'semana,ingrediente,unidad', menu_notas: 'user_id,fecha,tipo', productos_fijos: 'id'};
+  meal_feedback: 'user_id,fecha,tipo', daily_logs: 'user_id,fecha', cycle_log: 'user_id,inicio', weight_log: 'user_id,fecha', medidas: 'user_id,fecha', shopping_checks: 'semana,ingrediente,unidad', menu_notas: 'user_id,fecha,tipo', productos_fijos: 'id'};
 async function leerTabla(t) {
   const out = [];
   for (let n = 0; ; n += 1000) {
@@ -17,17 +17,17 @@ async function copiaCompleta() {
 }
 
 // Restaurar no borra nada posterior a la copia: recupera lo que falte y devuelve lo que coincida a su valor de entonces.
-// Lo personal (diario, peso, ciclo, deporte y cambios de menú) solo se restaura para quien ha iniciado sesión.
-const PERSONALES = ['sport_days','meal_feedback','daily_logs','cycle_log','weight_log','menu_overrides','menu_notas'];
+// Lo personal (diario, peso, medidas, ciclo, deporte y cambios de menú) solo se restaura para quien ha iniciado sesión.
+const PERSONALES = ['sport_days','meal_feedback','daily_logs','cycle_log','weight_log','medidas','menu_overrides','menu_notas'];
 async function previaRestaurar(file) {
   let c;
   try { c = JSON.parse(await file.text()); } catch { throw Error('el archivo no es un JSON válido.'); }
   if (Array.isArray(c?.recetas)) throw Error('esto es una exportación de recetas. Se importa desde Catálogo.');
-  for (const t of ['menu_notas','productos_fijos']) c[t] ??= []; // copias anteriores a la versión 10
+  for (const t of ['menu_notas','productos_fijos','medidas']) c[t] ??= []; // copias anteriores a las versiones 10 y 14
   if (!Object.keys(TABLAS).every(t => Array.isArray(c?.[t]))) throw Error('el archivo no es una copia completa de esta app.');
   if (!c.profiles.some(p => p.id === yo())) throw Error('la copia no contiene tu cuenta.');
   const mias = t => c[t].filter(x => x.user_id === yo()).length;
-  $('#prev').innerHTML = `<b>Copia del ${esc(new Date(c.fecha).toLocaleString('es-ES', {dateStyle: 'long', timeStyle: 'short'}))}</b><small>De los dos: ${c.meals.length} recetas y ${c.weekly_menus.length} semanas de menú, con su compra.<br>Solo tuyo: ${mias('daily_logs')} días de diario, ${mias('meal_feedback')} valoraciones, ${mias('weight_log')} pesos y ${mias('cycle_log')} registros de ciclo.<br>Lo que hayas añadido después de la copia se conserva. Lo que ya existía entonces vuelve a como estaba. La otra persona debe restaurar sus datos personales desde su cuenta.</small><button id="rr">Restaurar</button>`;
+  $('#prev').innerHTML = `<b>Copia del ${esc(new Date(c.fecha).toLocaleString('es-ES', {dateStyle: 'long', timeStyle: 'short'}))}</b><small>De los dos: ${c.meals.length} recetas y ${c.weekly_menus.length} semanas de menú, con su compra.<br>Solo tuyo: ${mias('daily_logs')} días de diario, ${mias('meal_feedback')} valoraciones, ${mias('weight_log')} pesos, ${mias('medidas')} días de medidas y ${mias('cycle_log')} registros de ciclo.<br>Lo que hayas añadido después de la copia se conserva. Lo que ya existía entonces vuelve a como estaba. La otra persona debe restaurar sus datos personales desde su cuenta.</small><button id="rr">Restaurar</button>`;
   $('#rr').onclick = e => {
     if (!confirm('Se sustituirán los datos actuales por los de la copia donde coincidan. ¿Seguir?')) return;
     ocupado(e.target, async () => {

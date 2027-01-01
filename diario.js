@@ -101,12 +101,48 @@ function grafica(series, desde, hasta, min, max) {
   return `<svg class="chart" viewBox="0 0 312 124">${[min, max].map(v => `<line x1="34" x2="304" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--muted)" opacity=".25"/><text x="0" y="${Y(v) + 4}">${+v.toFixed(1)}</text>`).join('')}${series.map(s => `<polyline fill="none" stroke="${s.color}" stroke-width="3" stroke-linejoin="round" points="${s.puntos.map(p => X(p[0]) + ',' + Y(p[1])).join(' ')}"/>${s.puntos.map(p => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="3.5" fill="${s.color}"/>`).join('')}`).join('')}<text x="34" y="120">${corta(desde)}</text><text x="304" y="120" text-anchor="end">${corta(hasta)}</text></svg>`;
 }
 
+// Medidas corporales en cm: [campo, nombre, mínimo y máximo que se aceptan]
+const MEDIDAS = [['cintura', 'Cintura', 30, 250], ['cadera', 'Cadera', 30, 250], ['brazo', 'Brazo', 10, 90]];
+const conComa = n => n.toLocaleString('es-ES', {maximumFractionDigits: 1});
+let medidaVista = 'cintura';
+// medidas: null si aún no se ha ejecutado el SQL de la versión 14
+function tarjetaMedidas(medidas) {
+  if (medidas === null) return '<div class="card"><b>Medidas</b><small>Falta un paso para poder guardarlas: ejecutar base-de-datos-v14.sql en Supabase.</small></div>';
+  const de = k => (medidas || []).filter(x => x[k] != null).map(x => [x.fecha, +x[k]]);
+  return `<div class="card"><b>Medidas</b><div class="medidas">${MEDIDAS.map(([k, n]) => { const p = de(k), dif = p.length > 1 ? p.at(-1)[1] - p[0][1] : null;
+    return `<button class="tog" data-m="${k}" aria-pressed="${k === medidaVista}"><small>${n}</small><b>${p.length ? conComa(p.at(-1)[1]) : '—'}${p.length ? ' <i>cm</i>' : ''}</b><small>${dif == null ? (p.length ? 'primera medida' : 'sin medidas') : Math.abs(dif) < .05 ? 'sin cambios' : `${dif > 0 ? '+' : '−'}${conComa(Math.abs(dif))} cm`}</small></button>`; }).join('')}</div><div id="mg"></div>
+  <label>Fecha<input id="mf" type="date" value="${hoyF()}" max="${hoyF()}"></label><div class="row">${MEDIDAS.map(([k, n]) => `<label>${n}<input id="m-${k}" inputmode="decimal" autocomplete="off" placeholder="cm"></label>`).join('')}</div><button id="mw">Apuntar medidas</button><small>Rellena solo las que te hayas medido. Mídete siempre en el mismo punto y el mismo brazo. Para corregir una, apúntala otra vez con la misma fecha.</small></div>`;
+}
+function activarMedidas(medidas) {
+  if (!$('#mw')) return;
+  const ver = () => {
+    const [k, n] = MEDIDAS.find(m => m[0] === medidaVista), p = (medidas || []).filter(x => x[k] != null).map(x => [x.fecha, +x[k]]), v = p.map(x => x[1]);
+    todos('[data-m]').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === k));
+    $('#mg').innerHTML = p.length > 1 ? `<small>${n}, desde la primera medida</small>` + grafica([{color: 'var(--green)', puntos: p}], p[0][0], p.at(-1)[0], Math.min(...v) - 1, Math.max(...v) + 1) : `<small>${p.length ? 'Con una medida más verás aquí la evolución.' : `Apunta tu primera medida de ${n.toLowerCase()}.`}</small>`;
+  };
+  ver();
+  todos('[data-m]').forEach(b => b.onclick = () => { medidaVista = b.dataset.m; ver(); });
+  $('#mw').onclick = e => {
+    const fecha = $('#mf').value, fila = {};
+    for (const [k, n, min, max] of MEDIDAS) {
+      const s = $('#m-' + k).value.trim(); if (!s) continue;
+      const v = Number(s.replace(',', '.'));
+      if (!(v >= min && v <= max)) return aviso(`Revisa la medida de ${n.toLowerCase()}: tiene que ir en centímetros.`, true);
+      fila[k] = Math.round(v * 10) / 10;
+    }
+    if (!fecha || fecha > hoyF()) return aviso('Revisa la fecha.', true);
+    if (!Object.keys(fila).length) return aviso('Escribe al menos una medida.', true);
+    // Solo se envían las rellenadas: las demás de ese día se conservan
+    ocupado(e.target, async () => { await escribir(async () => ok(await db.from('medidas').upsert({user_id: yo(), fecha, ...fila}))); aviso('Medidas apuntadas'); progreso({fresco: true}); });
+  };
+}
+
 const progreso = op => ver('progreso', async () => {
   const q = (t, col) => db.from(t).select('*').eq('user_id', yo()).order(col, {ascending: false}).limit(1000).then(ok);
-  const [w, logs, fb, cy] = await Promise.all([q('weight_log', 'fecha'), q('daily_logs', 'fecha'), q('meal_feedback', 'fecha'), q('cycle_log', 'inicio'), cargarRecetas()]);
-  return {w: w.reverse(), logs, fb, cy};
+  const [w, medidas, logs, fb, cy] = await Promise.all([q('weight_log', 'fecha'), db.from('medidas').select('*').eq('user_id', yo()).order('fecha', {ascending: false}).limit(1000).then(opcional), q('daily_logs', 'fecha'), q('meal_feedback', 'fecha'), q('cycle_log', 'inicio'), cargarRecetas()]);
+  return {w: w.reverse(), medidas: medidas && medidas.reverse(), logs, fb, cy};
 }, pintarProgreso, op);
-function pintarProgreso({w, logs, fb, cy}) {
+function pintarProgreso({w, medidas, logs, fb, cy}) {
   const id = yo(), ps = pistas(logs, fb, cy, recetas);
   const d = new Date(); d.setHours(12); d.setDate(d.getDate() - 29);
   const desde = iso(d), ult = [...Array(30)].map((_, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return iso(x); });
@@ -117,6 +153,7 @@ function pintarProgreso({w, logs, fb, cy}) {
     return `<div class="bar" style="--c:${c}"><span>${v.replace('_', ' ')}</span><div><i style="display:block;width:${rec.length ? n / rec.length * 100 : 0}%"></i></div><b>${n}</b></div>`; }).join('');
   const serie = (k, color) => ({color, puntos: logs.filter(l => l.fecha >= desde && l[k]).map(l => [l.fecha, l[k]]).reverse()});
   main(`<h1>Progreso</h1><div class="card"><b>Peso</b>${peso}<div class="row"><label>Fecha<input id="pf" type="date" value="${hoyF()}" max="${hoyF()}"></label><label>Kilos<input id="kg" inputmode="decimal"></label></div><button id="pw">Apuntar peso</button></div>
+  ${tarjetaMedidas(medidas)}
   <div class="card"><b>Comidas, últimos 30 días</b>${barras}</div>
   <div class="card"><b>Cómo han ido los días</b><div class="dias">${ult.map(f => `<i class="${logs.find(l => l.fecha === f)?.dia || ''}">${+f.slice(8)}</i>`).join('')}</div><small>Verde bien, naranja regular, rojo mal.</small></div>
   <div class="card"><b>Estrés y cansancio</b>${grafica([serie('estres', '#d9534f'), serie('cansancio', '#3d7fc4')], desde, hoyF(), 1, 5)}<small>Rojo: estrés. Azul: cansancio.</small></div>
@@ -128,6 +165,7 @@ function pintarProgreso({w, logs, fb, cy}) {
     if (!fecha || !(v > 20 && v < 300)) return aviso('Revisa la fecha y el peso.', true);
     ocupado(e.target, async () => { await escribir(async () => ok(await db.from('weight_log').upsert({user_id: id, fecha, kg: v}))); aviso('Peso apuntado'); progreso({fresco: true}); });
   };
+  activarMedidas(medidas);
   $('#inf').onclick = e => ocupado(e.target, () => informe(id, $('#de').value, $('#ha').value, $('#qn').value, recetas), 'Preparando…');
 }
 
@@ -137,7 +175,7 @@ async function informe(id, de, ha, quien, list) {
   const items = ok(await db.from('menu_items').select('*, menu_overrides(*)').gte('fecha', de).lte('fecha', ha).order('fecha'));
   const notas = opcional(await db.from('menu_notas').select('*').gte('fecha', de).lte('fecha', ha).order('fecha'));
   const receta = x => list.find(m => m.id === x);
-  const out = {explicacion: {menu: 'Comida prevista por día; cambiado indica una sustitución individual; nota explica lo que esa persona comió en realidad o cambió respecto a la receta', feedback: 'Valoración de cada comida (bien, regular, mal, otra_cosa) y nota', diario: 'Valoración del día, síntomas, cansancio y estrés de 1 a 5, texto libre', deporte: 'Días con deporte', peso: 'kg', ciclo: 'Inicio y fin de la regla', recetas: 'Ingredientes por persona; en días de deporte sin dato se sumó un 20 % estimado de hidratos'}, desde: de, hasta: ha, personas: [], recetas: {}};
+  const out = {explicacion: {menu: 'Comida prevista por día; cambiado indica una sustitución individual; nota explica lo que esa persona comió en realidad o cambió respecto a la receta', feedback: 'Valoración de cada comida (bien, regular, mal, otra_cosa) y nota', diario: 'Valoración del día, síntomas, cansancio y estrés de 1 a 5, texto libre', deporte: 'Días con deporte', peso: 'kg', medidas: 'Cintura, cadera y brazo en cm', ciclo: 'Inicio y fin de la regla', recetas: 'Ingredientes por persona; en días de deporte sin dato se sumó un 20 % estimado de hidratos'}, desde: de, hasta: ha, personas: [], recetas: {}};
   for (const p of people) {
     const sin = rows => rows.map(({user_id, meal_id, ...r}) => ({...r, ...(meal_id && {comida: receta(meal_id)?.nombre})}));
     out.personas.push({persona: p.persona, objetivo: p.objetivo,
@@ -145,6 +183,7 @@ async function informe(id, de, ha, quien, list) {
         if (r) out.recetas[r.nombre] = r.meal_ingredients.map(i => `${i.nombre}: ${i[`p1_normal`] ?? '?'} / ${i.p2_normal ?? '?'} ${i.unidad ?? ''}`);
         return {fecha: it.fecha, tipo: it.tipo, comida: (o ? o.fuera_de_casa : it.fuera_de_casa) ? 'libre o fuera de casa' : r?.nombre, cambiado: !!o, nota: notaDe(notas, p.id, it, o) || undefined}; }),
       feedback: sin(await rango('meal_feedback', p.id)), diario: sin(await rango('daily_logs', p.id)), peso: sin(await rango('weight_log', p.id)),
+      medidas: sin(opcional(await db.from('medidas').select('*').eq('user_id', p.id).gte('fecha', de).lte('fecha', ha).order('fecha')) || []),
       deporte: (await rango('sport_days', p.id)).map(x => x.fecha),
       ciclo: ok(await db.from('cycle_log').select('inicio, fin').eq('user_id', p.id).gte('inicio', de).lte('inicio', ha))});
   }
