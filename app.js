@@ -1,4 +1,4 @@
-const VERSION = 12;
+const VERSION = 13;
 const db = supabase.createClient('https://abtwcbyxcvspzwavkrfx.supabase.co','sb_publishable_V7l4UthBhWabwHA6o1JjLA_XL4hjIkH');
 const TOKEN = 'sb-abtwcbyxcvspzwavkrfx-auth-token';
 
@@ -12,7 +12,7 @@ const sinTabla = e => ['42P01','PGRST205'].includes(e?.code);
 const opcional = r => sinTabla(r.error) ? null : ok(r);
 // Enlace a la elaboración (versión 12): si aún no se ha ejecutado su SQL, la receta se guarda sin él
 const sinColumna = e => ['PGRST204','42703'].includes(e?.code);
-const FALTA_ENLACE = 'falta ejecutar base-de-datos-v12.sql en Supabase para guardar los enlaces.';
+const FALTA_ENLACE = 'falta ejecutar base-de-datos-v13.sql en Supabase para guardar los enlaces.';
 const enlaceValido = s => typeof s === 'string' && /^https?:\/\/[^\s]+$/i.test(s.trim()) ? s.trim() : null;
 const elaboracion = r => enlaceValido(r?.enlace) ? `<a class="btn sec" style="margin-top:10px" href="${esc(enlaceValido(r.enlace))}" target="_blank" rel="noopener noreferrer">Ver elaboración</a>` : '';
 let faltaEnlace = false;

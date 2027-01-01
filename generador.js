@@ -47,23 +47,29 @@ function aprovechar(items, plato) {
   return items.filter(i => ['comida','cena'].includes(i.tipo) && plato(i)).sort((a, b) => orden(a) < orden(b) ? -1 : 1).flatMap(i => s.anotar(i.fecha, i.tipo, plato(i)));
 }
 
-// Menú común de 7 días: al azar entre las recetas menos usadas, sin repetir en el mismo día.
-// A veces (no siempre, y como mucho 3 por semana) elige una que aproveche algo cocinado uno o dos días antes
+// Menú común para los días y comidas que se pidan: al azar entre las recetas menos usadas, sin repetir en el mismo día.
+// A veces (no siempre, y como mucho 3 por semana) elige una que aproveche algo cocinado uno o dos días antes.
+// puestos: platos que no se tocan (fijados, o de otros días). Cuentan para no repetir y para aprovechar lo cocinado
 const TIPOS_DIA = ['desayuno','media_manana','comida','merienda','cena'];
 const APROVECHAR = .5, MAX_APROVECHAR = 3;
-function generar(meals, fechas, azar = Math.random, libre = () => false) {
-  const usos = {}, items = [], cocina = seguimiento();
+const sirvePara = (m, tipo) => m.tipos_comida.includes(tipo) || (tipo === 'media_manana' && m.tipos_comida.includes('merienda'));
+function contar(puestos) { const usos = {}; for (const i of puestos) if (i.meal_id) usos[i.meal_id] = (usos[i.meal_id] || 0) + 1; return usos; }
+function generar(meals, fechas, {tipos = TIPOS_DIA, puestos = [], evitar = () => null, libre = () => false, azar = Math.random} = {}) {
+  const usos = contar(puestos), items = [], cocina = seguimiento(), max = Math.ceil(MAX_APROVECHAR * fechas.length / 7);
   let aprovechados = 0;
-  for (const fecha of fechas) {
-    const hoy = new Set();
+  for (const fecha of [...new Set([...fechas, ...puestos.map(i => i.fecha)])].sort()) {
+    const hoy = new Set(puestos.filter(i => i.fecha === fecha && i.meal_id).map(i => i.meal_id));
     for (const tipo of TIPOS_DIA) {
-      if (libre(fecha, tipo)) { items.push({fecha, tipo, meal_id: null}); continue; }
-      const principal = tipo === 'comida' || tipo === 'cena';
-      let c = meals.filter(m => m.tipos_comida.includes(tipo) || (tipo === 'media_manana' && m.tipos_comida.includes('merienda')));
+      const principal = tipo === 'comida' || tipo === 'cena', ya = puestos.find(i => i.fecha === fecha && i.tipo === tipo);
+      if (ya) { const m = principal && meals.find(m => m.id === ya.meal_id); if (m) cocina.anotar(fecha, tipo, m); continue; }
+      if (!fechas.includes(fecha) || !tipos.includes(tipo) || libre(fecha, tipo)) continue;
+      let c = meals.filter(m => sirvePara(m, tipo));
       if (c.some(m => !hoy.has(m.id))) c = c.filter(m => !hoy.has(m.id));
+      const no = evitar(fecha, tipo);
+      if (c.some(m => m.id !== no)) c = c.filter(m => m.id !== no);
       const min = Math.min(...c.map(m => usos[m.id] || 0));
       c = c.filter(m => (usos[m.id] || 0) === min);
-      if (principal && aprovechados < MAX_APROVECHAR) {
+      if (principal && aprovechados < max) {
         const sirven = c.filter(m => cocina.sirve(fecha, m));
         if (sirven.length && azar() < APROVECHAR) c = sirven;
       }
@@ -74,6 +80,12 @@ function generar(meals, fechas, azar = Math.random, libre = () => false) {
   }
   return items;
 }
+// Recetas para cambiar una comida: primero las que no salen ese día y las menos usadas, y a igualdad, al azar
+function alternativas(meals, hueco, puestos, azar = Math.random) {
+  const usos = contar(puestos), hoy = new Set(puestos.filter(i => i.fecha === hueco.fecha).map(i => i.meal_id));
+  return meals.filter(m => m.id !== hueco.meal_id && sirvePara(m, hueco.tipo)).map(m => ({m, n: (hoy.has(m.id) ? 1000 : 0) + (usos[m.id] || 0) + azar()}))
+    .sort((a, b) => a.n - b.n).map(x => x.m);
+}
 // Cantidad de una persona; en día de deporte sin dato: +20 % de hidratos (estimado)
 const HIDRATOS = /^(pan$|avena|arroz|quinoa|pasta|patata|boniato|tortitas|fajitas)/i;
 function cantidad(i, p, deporte) {
@@ -83,4 +95,4 @@ function cantidad(i, p, deporte) {
   if (base == null || !HIDRATOS.test(i.nombre)) return {v: base, est: p === 2 && i.p2_estimada};
   return {v: i.unidad === 'ud' ? Math.round(base * 2.4) / 2 : Math.round(base * 1.2 / 5) * 5, est: true};
 }
-if (typeof module !== 'undefined') module.exports = {generar, cantidad, cocinados, aprovechar};
+if (typeof module !== 'undefined') module.exports = {generar, alternativas, cantidad, cocinados, aprovechar};

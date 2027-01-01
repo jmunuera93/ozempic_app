@@ -52,30 +52,45 @@ const compra = (sem = 0, op) => { const F = fechas(sem); return ver('compra:' + 
     db.from('shopping_checks').select('*').eq('semana', F[0]).order('ingrediente').then(ok), cargarRecetas()]);
   return {items: m?.menu_items || [], fijos, people, sport, checks};
 }, d => pintarCompra(d, sem, F), op); };
+// Días para los que se compra; null = toda la semana. Al cambiar de semana se vuelve a toda
+let paraDias = null;
+// Lo que falta de un producto ya comprado: «cantidad» es lo que cubría la compra desde el lunes hasta el último día elegido
+const falta = (x, c) => !c?.comprado || c.cantidad == null ? 0 : Math.max(0, Math.round(Math.min(x.total, x.hasta - c.cantidad) * 100) / 100);
+function filasCompra(d, dias) {
+  const clave = x => x.nombre + '|' + x.unidad, suma = items => sumar(items, recetas, d.people, d.sport), ultimo = dias.at(-1);
+  const hasta = new Map(suma(d.items.filter(i => i.fecha <= ultimo)).map(x => [clave(x), x.total]));
+  return conFijos(suma(d.items.filter(i => dias.includes(i.fecha))), d.fijos).map(x => ({...x, hasta: hasta.get(clave(x)) || 0, grupo: x.grupo || categoria(x.nombre, x.cat)}));
+}
 function pintarCompra(d, sem, F) {
+  if (paraDias?.sem !== F[0]) paraDias = null;
+  const dias = paraDias ? F.filter(f => paraDias.dias.has(f)) : F, hoy = iso(new Date()), resto = F.filter(f => f >= hoy);
   const marca = x => d.checks.find(c => c.ingrediente === x.nombre && c.unidad === x.unidad);
-  const rows = conFijos(sumar(d.items, recetas, d.people, d.sport), d.fijos).map(x => ({...x, comprado: !!marca(x)?.comprado, en_casa: !!marca(x)?.en_casa, grupo: x.grupo || categoria(x.nombre, x.cat)}));
+  const rows = filasCompra(d, dias).map(x => { const c = marca(x), f = falta(x, c); return {...x, falta: f, comprado: !!c?.comprado && !f, en_casa: !!c?.en_casa}; });
+  const pendientes = rows.filter(x => x.falta && !x.en_casa).length;
   const cantidadDe = x => [x.total && `${Math.round(x.total * 100) / 100} ${x.unidad}`, x.sin && `${x.sin} ${x.sin === 1 ? 'ración' : 'raciones'} sin cantidad`, x.fijo].filter(Boolean).join(' + ');
   const linea = x => { const n = rows.indexOf(x);
-    return `<div class="ing" data-r="${n}" style="align-items:center"><label style="display:flex;gap:10px;align-items:center;flex:1"><input type="checkbox" data-c="${n}"><span>${esc(cap(x.mostrar))}<br><small>${esc(cantidadDe(x))}</small></span></label><button data-e="${n}" style="min-height:36px;font-size:13px">En casa</button></div>`; };
+    return `<div class="ing" data-r="${n}" style="align-items:center"><label style="display:flex;gap:10px;align-items:center;flex:1"><input type="checkbox" data-c="${n}"><span>${esc(cap(x.mostrar))}<br><small>${x.falta ? `<span class="falta">Faltan ${x.falta} ${esc(x.unidad)}</span> · el resto ya está comprado` : esc(cantidadDe(x))}</small></span></label><button data-e="${n}" style="min-height:36px;font-size:13px">En casa</button></div>`; };
   const grupos = [...GRUPOS, ...new Set(rows.map(x => x.grupo).filter(g => !GRUPOS.includes(g)))];
-  main(`<h1>Compra</h1><div class="row"><a class="btn ${sem ? 'sec' : ''}" href="#compra">Esta semana</a><a class="btn ${sem ? '' : 'sec'}" href="#compra=1">La siguiente</a></div><a class="btn sec" href="#habituales">Productos habituales</a>${d.items.length ? '' : '<p class="muted">Genera y acepta el menú de esta semana para ver sus ingredientes.</p>'}${grupos.map(g => { const r = rows.filter(x => x.grupo === g);
+  main(`<h1>Compra</h1><div class="row"><a class="btn ${sem ? 'sec' : ''}" href="#compra">Esta semana</a><a class="btn ${sem ? '' : 'sec'}" href="#compra=1">La siguiente</a></div><a class="btn sec" href="#habituales">Productos habituales</a>${d.items.length ? `<div class="card"><b>Comprar para</b><div class="chips"><button class="tog" data-t="todo" aria-pressed="${!paraDias}">Toda la semana</button>${resto.length && resto.length < 7 ? `<button class="tog" data-t="resto" aria-pressed="${!!paraDias && dias.join() === resto.join()}">Desde hoy</button>` : ''}</div>${rejilla(F, f => !!paraDias && dias.includes(f), f => d.items.some(i => i.fecha === f && i.meal_id), () => false)}</div>` : ''}${pendientes ? `<p class="cambio">El menú ha cambiado o has elegido más días: ${pendientes === 1 ? 'falta cantidad de 1 producto ya comprado' : `falta cantidad de ${pendientes} productos ya comprados`}.</p>` : ''}${d.items.length ? '' : '<p class="muted">Genera y acepta el menú de esta semana para ver sus ingredientes.</p>'}${grupos.map(g => { const r = rows.filter(x => x.grupo === g);
     return r.length ? `<div class="card"><b>${esc(g)}</b>${r.map(linea).join('')}</div>` : ''; }).join('')}`);
+  const elegir = dias => { paraDias = dias.length && dias.length < 7 ? {sem: F[0], dias: new Set(dias)} : null; pintarCompra(d, sem, F); };
+  todos('[data-t]').forEach(b => b.onclick = () => elegir(b.dataset.t === 'todo' ? [] : resto));
+  todos('[data-f]').forEach(b => b.onclick = () => { const f = b.dataset.f; elegir(!paraDias ? [f] : dias.includes(f) ? dias.filter(x => x !== f) : [...dias, f]); });
   const estado = n => { const x = rows[n];
     $(`[data-r="${n}"]`).style.opacity = x.comprado || x.en_casa ? .45 : 1;
     $(`[data-c="${n}"]`).checked = x.comprado; $(`[data-e="${n}"]`).className = x.en_casa ? '' : 'sec'; };
   rows.forEach((_, n) => estado(n));
   // Se marca al momento y se guarda por detrás, solo la casilla tocada para no pisar lo que marque la otra persona
   const marcar = async (n, campo) => {
-    const x = rows[n], v = x[campo] = !x[campo];
+    const x = rows[n], v = x[campo] = !x[campo], c = marca(x), antes = {...c};
+    const cambio = campo === 'comprado' ? {comprado: v, cantidad: v && x.total ? x.hasta : null} : {[campo]: v};
     estado(n);
-    const c = marca(x);
-    c ? c[campo] = v : d.checks.push({semana: F[0], ingrediente: x.nombre, unidad: x.unidad, comprado: false, en_casa: false, [campo]: v});
+    c ? Object.assign(c, cambio) : d.checks.push({semana: F[0], ingrediente: x.nombre, unidad: x.unidad, comprado: false, en_casa: false, ...cambio});
     guardarVista('compra:' + F[0], d);
     const espera = x.cola || Promise.resolve();
-    const mia = x.cola = escribir(async () => { await espera.catch(() => {}); await guardarMarca(F[0], x, campo, v); });
+    const mia = x.cola = escribir(async () => { await espera.catch(() => {}); await guardarMarca(F[0], x, cambio); });
     try { await mia; } catch (e) {
-      x[campo] = marca(x)[campo] = !v; guardarVista('compra:' + F[0], d);
+      x[campo] = !v; Object.assign(marca(x), {[campo]: false, ...(campo === 'comprado' && {cantidad: null})}, antes); guardarVista('compra:' + F[0], d);
       if ($(`[data-r="${n}"]`) && vista === 'compra:' + F[0]) estado(n);
       fail(e);
     }
@@ -84,10 +99,13 @@ function pintarCompra(d, sem, F) {
   todos('[data-c]').forEach(c => c.onchange = () => marcar(c.dataset.c, 'comprado'));
   todos('[data-e]').forEach(b => b.onclick = () => marcar(b.dataset.e, 'en_casa'));
 }
-async function guardarMarca(semana, x, campo, v) {
-  const cambiar = async () => ok(await db.from('shopping_checks').update({[campo]: v}).eq('semana', semana).eq('ingrediente', x.nombre).eq('unidad', x.unidad).select('semana')).length;
+// La cantidad comprada es de la versión 13: si aún no se ha ejecutado su SQL, se guarda la marca sin ella
+async function guardarMarca(semana, x, cambio) {
+  const {cantidad, ...basico} = cambio;
+  const probar = async enviar => { const r = await enviar(cambio); return sinColumna(r.error) ? enviar(basico) : r; };
+  const cambiar = async () => ok(await probar(c => db.from('shopping_checks').update(c).eq('semana', semana).eq('ingrediente', x.nombre).eq('unidad', x.unidad).select('semana'))).length;
   if (await cambiar()) return;
-  const {error} = await db.from('shopping_checks').insert({semana, ingrediente: x.nombre, unidad: x.unidad, comprado: false, en_casa: false, [campo]: v});
+  const {error} = await probar(c => db.from('shopping_checks').insert({semana, ingrediente: x.nombre, unidad: x.unidad, comprado: false, en_casa: false, ...c}));
   if (error?.code === '23505') return cambiar(); // la otra persona la acaba de crear
   if (error) throw error;
 }

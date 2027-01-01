@@ -15,13 +15,24 @@ const semana = (sem = 0, op) => { const F = fechas(sem); return ver('semana:' + 
   const [m, sport] = await Promise.all([menu(F[0]), db.from('sport_days').select('fecha').eq('user_id', yo()).in('fecha', F).then(ok), cargarRecetas()]);
   return {menu: m, sport: sport.map(s => s.fecha).sort()};
 }, d => pintarSemana(d, sem, F), op); };
+const dosSemanas = () => [...fechas(0), ...fechas(1)];
+const generable = f => f >= iso(new Date()) && dosSemanas().includes(f);
+const lista = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' y ' + l.at(-1);
+const cuantos = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+// Siete botones, de lunes a domingo. El punto indica que ese día ya tiene menú
+const rejilla = (F, on, hay, no) => `<div class="siete">${F.map(f => { const d = new Date(f + 'T12:00');
+  return `<button class="tog ${hay(f) ? 'hay' : ''}" data-f="${f}" aria-pressed="${on(f)}" aria-label="${bonita(f)}${hay(f) ? ', ya tiene menú' : ''}" ${no(f) ? 'disabled' : ''}><small>${d.toLocaleDateString('es-ES', {weekday: 'short'}).slice(0, 3)}</small>${d.getDate()}</button>`; }).join('')}</div>`;
+let pendiente = null; // propuesta sin guardar: se conserva al cambiar de pestaña, hasta cerrar la app
+
 function pintarSemana(d, sem, F) {
-  const items = d.menu?.menu_items || [], hay = items.some(i => i.meal_id);
+  const items = d.menu?.menu_items || [];
   const libre = (f, t) => items.some(i => i.fecha === f && i.tipo === t && i.fuera_de_casa);
   const chip = (attr, on, txt) => `<label class="chip"><input type="checkbox" ${attr} ${on ? 'checked' : ''}>${txt}</label>`;
-  const semanaId = async () => d.menu?.id || ok(await db.from('weekly_menus').upsert({semana: F[0]}, {onConflict: 'semana'}).select().single()).id;
-  main(`<h1>Semana</h1><div class="row"><a class="btn ${sem ? 'sec' : ''}" href="#semana">Esta semana</a><a class="btn ${sem ? '' : 'sec'}" href="#semana=1">La siguiente</a></div><small>Marca deporte y comidas libres. Toca un día para ver su menú.</small>${F.map(f =>
-    `<div class="card day"><a href="#dia=${f}">${bonita(f)} ›</a><div class="chips">${chip(`data-s="${f}"`, d.sport.includes(f), '🏃 Deporte')}${['comida','cena'].map(t => chip(`data-l="${f}|${t}"`, libre(f, t), t === 'comida' ? 'Comida libre' : 'Cena libre')).join('')}</div></div>`).join('')}<button id="g">${hay ? 'Regenerar' : 'Generar'} la semana</button>`);
+  const semanaId = async () => d.menu?.id || idSemana(F[0]);
+  const estado = f => { const t = TIPOS.filter(t => items.some(i => i.fecha === f && i.tipo === t && i.meal_id)), faltan = TIPOS.filter(x => !t.includes(x) && !libre(f, x));
+    return !t.length ? 'Sin menú' : !faltan.length ? '' : t.length <= 2 ? `Solo ${lista(t.map(label))}` : `Falta ${lista(faltan.map(label))}`; };
+  main(`<h1>Semana</h1><div class="row"><a class="btn ${sem ? 'sec' : ''}" href="#semana">Esta semana</a><a class="btn ${sem ? '' : 'sec'}" href="#semana=1">La siguiente</a></div>${pendiente ? '<button class="sec" id="se">Seguir con la propuesta sin guardar</button>' : ''}<button id="g">Generar menú</button><small>Marca deporte y comidas libres. Toca un día para ver su menú.</small>${F.map(f =>
+    `<div class="card day"><a href="#dia=${f}">${bonita(f)} › ${estado(f) ? `<span class="estado">${estado(f)}</span>` : ''}</a><div class="chips">${chip(`data-s="${f}"`, d.sport.includes(f), '🏃 Deporte')}${['comida','cena'].map(t => chip(`data-l="${f}|${t}"`, libre(f, t), t === 'comida' ? 'Comida libre' : 'Cena libre')).join('')}</div></div>`).join('')}`);
   todos('[data-s]').forEach(c => c.onchange = async () => {
     const on = c.checked, q = db.from('sport_days');
     c.disabled = true;
@@ -34,38 +45,140 @@ function pintarSemana(d, sem, F) {
     const on = c.checked, [fecha, tipo] = c.dataset.l.split('|');
     c.disabled = true;
     try {
-      const nuevo = !on && hay ? generar(activas(), [fecha]).find(i => i.tipo === tipo).meal_id : null;
-      await escribir(async () => ok(await db.from('menu_items').upsert({menu_id: await semanaId(), fecha, tipo, meal_id: nuevo, fuera_de_casa: on}, {onConflict: 'menu_id,fecha,tipo'})));
+      // Al quitar «libre» se pone un plato si ese día ya tiene menú; si no lo tiene, la comida queda sin generar
+      const hayDia = items.some(i => i.fecha === fecha && i.meal_id), q = db.from('menu_items');
+      const nuevo = !on && hayDia ? generar(activas(), [fecha], {tipos: [tipo], puestos: items.filter(i => i.meal_id && !(i.fecha === fecha && i.tipo === tipo))})[0].meal_id : null;
+      await escribir(async () => { const w = await semanaId();
+        ok(on || hayDia ? await q.upsert({menu_id: w, fecha, tipo, meal_id: nuevo, fuera_de_casa: on}, {onConflict: 'menu_id,fecha,tipo'}) : await q.delete().eq('menu_id', w).eq('fecha', fecha).eq('tipo', tipo)); });
+      const h = pendiente?.huecos.find(i => i.fecha === fecha && i.tipo === tipo);
+      if (h) Object.assign(h, {libre: on, meal_id: on ? null : nuevo, fijado: false});
     } catch (e) { c.checked = !on; fail(e); }
     c.disabled = false;
     refrescar();
   });
-  $('#g').onclick = () => {
-    if (!activas().length) return aviso('El catálogo está vacío.', true);
-    const prop = generar(activas(), F, Math.random, libre).map(i => libre(i.fecha, i.tipo) ? {...i, meal_id: null, libre: true} : i);
-    propuesta(sem, F, activas(), prop, hay, semanaId);
+  if (pendiente) $('#se').onclick = () => propuesta(pendiente);
+  $('#g').onclick = e => elegirDias({sem}, e.target);
+}
+const traerMenus = async () => ok(await db.from('weekly_menus').select('id, semana, menu_items(fecha, tipo, meal_id, fuera_de_casa)').in('semana', [-1, 0, 1].map(n => fechas(n)[0])));
+const idSemana = async l => ok(await db.from('weekly_menus').upsert({semana: l}, {onConflict: 'semana'}).select().single()).id;
+
+// ---------- Generar: primero qué días y qué comidas ----------
+// Carga también la semana anterior, para no repetir sus platos
+async function elegirDias({sem = 0, dias}, boton) {
+  if (!activas().length) return aviso('El catálogo está vacío.', true);
+  const antes = location.hash, v = vista;
+  let guardado;
+  await ocupado(boton, async () => {
+    guardado = await traerMenus();
+  }, 'Un momento…');
+  if (guardado && location.hash === antes && vista === v) pintarElegir(guardado, sem, dias);
+}
+function pintarElegir(guardado, sem, dias) {
+  const ya = guardado.flatMap(w => w.menu_items), hoy = iso(new Date()), [A, B] = [fechas(0), fechas(1)], posibles = [...A, ...B].filter(f => f >= hoy);
+  const hay = f => ya.some(i => i.fecha === f && i.meal_id), sin = posibles.filter(f => !hay(f)), estaSemana = A.filter(f => f >= hoy);
+  const proximos = n => sin.length >= n ? sin.slice(0, n) : posibles.slice(0, n);
+  const deInicio = sem ? B : estaSemana.filter(f => !hay(f));
+  const elegidos = new Set(dias || (deInicio.length ? deInicio : estaSemana)), tipos = new Set(TIPOS);
+  let mantener = false;
+  const atajos = [['2 días', proximos(2)], ['3 días', proximos(3)], ['Esta semana', estaSemana], ['La siguiente', B]];
+  const pintar = () => {
+    const y = scrollY, D = posibles.filter(f => elegidos.has(f)), T = TIPOS.filter(t => tipos.has(t)), puestos = ya.filter(i => i.meal_id && elegidos.has(i.fecha) && tipos.has(i.tipo));
+    main(`<h1>Generar menú</h1><div class="card"><b>¿Qué días?</b><div class="chips">${atajos.map(([t, l], n) => `<button class="tog" data-k="${n}" aria-pressed="${l.join() === D.join()}">${t}</button>`).join('')}</div><small>Esta semana</small>${rejilla(A, f => elegidos.has(f), hay, f => f < hoy)}<small>La siguiente</small>${rejilla(B, f => elegidos.has(f), hay, () => false)}${posibles.some(hay) ? '<small>El punto indica que ese día ya tiene menú.</small>' : ''}</div>
+    <div class="card"><b>¿Qué comidas?</b><div class="chips">${TIPOS.map(t => `<button class="tog" data-c="${t}" aria-pressed="${tipos.has(t)}">${ICONOS[t]} ${cap(label(t))}</button>`).join('')}</div></div>
+    ${puestos.length ? `<div class="card"><label class="chip"><input type="checkbox" id="ma" ${mantener ? 'checked' : ''}> Mantener los platos que ya hay</label><small>${mantener ? 'Solo se rellenan los huecos.' : `En lo que has elegido ya hay ${cuantos(puestos.length, 'plato', 'platos')}. Se cambiarán cuando aceptes la propuesta.`}</small></div>` : ''}
+    <button id="ge" ${D.length && T.length ? '' : 'disabled'}>${!D.length ? 'Elige algún día' : !T.length ? 'Elige alguna comida' : `Generar ${cuantos(D.length, 'día', 'días')}`}</button><button class="sec" id="no">Cancelar</button>`);
+    scrollTo(0, y);
+    const cambia = (s, x) => { s.has(x) ? s.delete(x) : s.add(x); pintar(); };
+    todos('[data-k]').forEach(b => b.onclick = () => { elegidos.clear(); atajos[b.dataset.k][1].forEach(f => elegidos.add(f)); pintar(); });
+    todos('[data-f]').forEach(b => b.onclick = () => cambia(elegidos, b.dataset.f));
+    todos('[data-c]').forEach(b => b.onclick = () => cambia(tipos, b.dataset.c));
+    if ($('#ma')) $('#ma').onchange = e => { mantener = e.target.checked; pintar(); };
+    $('#no').onclick = () => route();
+    $('#ge').onclick = () => {
+      const huecos = D.flatMap(fecha => T.map(tipo => { const i = ya.find(i => i.fecha === fecha && i.tipo === tipo);
+        return {fecha, tipo, meal_id: mantener && i?.meal_id || null, antes: i?.meal_id, libre: !!i?.fuera_de_casa, fijado: !!(mantener && i?.meal_id)}; }));
+      if (huecos.every(i => i.libre || i.fijado)) return aviso('No queda ningún hueco: esas comidas ya tienen plato o son libres.', true);
+      const p = {D, T, huecos, resto: ya.filter(i => i.meal_id && !huecos.some(h => h.fecha === i.fecha && h.tipo === i.tipo))};
+      rellenar(p); propuesta(p);
+    };
   };
+  fija('elegir', ''); pintar();
 }
 
-function propuesta(sem, F, list, prop, hay, semanaId) {
-  fija('propuesta', `<h1>Propuesta</h1><small>Cambia lo que quieras. No se guarda hasta que aceptes.</small>${F.map(f => `<div class="card"><b style="text-transform:capitalize">${bonita(f)}</b>${prop.map((i, n) => i.fecha !== f ? '' :
-    `<label style="display:block;margin-top:10px"><small>${ICONOS[i.tipo]} ${label(i.tipo)}</small><select data-n="${n}" style="margin-top:2px"><option value="">Libre</option>${list.filter(m => vale(m, i.tipo)).map(m => `<option value="${m.id}" ${m.id === i.meal_id ? 'selected' : ''}>${esc(m.nombre)}</option>`).join('')}</select></label><div data-h="${n}"></div>`).join('')}</div>`).join('')}<button id="ac">Aceptar menú</button><button class="sec" id="otra">Otra propuesta</button><button class="sec" id="no">Cancelar</button>`);
-  const cocina = () => { const e = aprovechar(prop, i => receta(i.meal_id)); todos('[data-h]').forEach(h => { const i = prop[h.dataset.h]; h.innerHTML = avisosCocina(e, i.fecha, i.tipo); }); };
-  cocina();
-  todos('[data-n]').forEach(s => s.onchange = () => { const i = prop[s.dataset.n]; i.meal_id = s.value || null; i.libre = !s.value; cocina(); });
-  $('#no').onclick = () => semana(sem);
-  $('#otra').onclick = () => {
-    const nueva = generar(list, F, Math.random, (f, t) => prop.some(i => i.libre && i.fecha === f && i.tipo === t)).map((x, n) => prop[n].libre ? prop[n] : x);
-    propuesta(sem, F, list, nueva, hay, semanaId);
+// ---------- Generar: después, la propuesta, que se va afinando ----------
+// Sortea todo lo que no esté fijado ni libre
+function rellenar(p) {
+  const puestos = [...p.resto, ...p.huecos.filter(i => i.fijado || i.libre)], de = (f, t) => p.huecos.find(i => i.fecha === f && i.tipo === t);
+  for (const n of generar(activas(), p.D, {tipos: p.T, puestos, evitar: (f, t) => de(f, t).meal_id || de(f, t).antes})) de(n.fecha, n.tipo).meal_id = n.meal_id;
+}
+const SVG = {candado: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  abierto: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.700-1.500"/></svg>',
+  otro: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.500-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14.500 4L20 15M20 20v-5h-5"/></svg>'};
+const llana = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+function propuesta(p) {
+  pendiente = p;
+  const H = p.huecos, list = activas(), nombre = i => i.libre ? 'Libre' : receta(i.meal_id)?.nombre || 'Sin receta';
+  const corto = f => new Date(f + 'T12:00').toLocaleDateString('es-ES', {weekday: 'long', day: 'numeric'});
+  let abierto = null, ops = [], pag = 0; // comida que se está cambiando y sus alternativas
+  // Con quién se puede intercambiar: los dos platos tienen que valer en el otro sitio
+  const canjes = i => i.libre || !receta(i.meal_id) ? [] : H.filter(j => j !== i && !j.libre && j.meal_id !== i.meal_id && receta(j.meal_id) && vale(receta(i.meal_id), j.tipo) && vale(receta(j.meal_id), i.tipo));
+  const boton = m => `<button class="op" data-r="${m.id}">${esc(m.nombre)}</button>`;
+  const panel = i => { const c = canjes(i);
+    return `<div class="cambiar"><small>Cámbialo por:</small>${ops.slice(pag, pag + 3).map(boton).join('') || '<small>No hay más recetas para esta comida.</small>'}${ops.length > 3 ? '<button class="txt" data-mas>Ver otras 3</button>' : ''}<input id="bu" placeholder="Buscar por plato o ingrediente" autocomplete="off"><div class="resultados"></div>${c.length ? `<select id="cj"><option value="">Intercambiar con otro día…</option>${c.map(j => `<option value="${H.indexOf(j)}">${corto(j.fecha)}, ${label(j.tipo)}: ${esc(nombre(j))}</option>`).join('')}</select>` : ''}${i.libre ? '' : '<button class="txt" data-libre>Dejar libre</button>'}</div>`; };
+  const pintar = () => {
+    const e = aprovechar([...p.resto, ...H], i => i.libre ? null : receta(i.meal_id));
+    $('#pl').innerHTML = p.D.map(f => `<div class="card"><b>${bonita(f)}</b>${H.map((i, n) => i.fecha !== f ? '' : `<div class="plato"><div class="fila"><div><small>${ICONOS[i.tipo]} ${label(i.tipo)}</small><b>${esc(nombre(i))}</b></div>${i.libre ? '<span></span>' : `<button class="redondo" data-fi="${n}" aria-pressed="${i.fijado}" aria-label="${i.fijado ? 'Soltar' : 'Me lo quedo'}">${i.fijado ? SVG.candado : SVG.abierto}</button>`}<button class="redondo" data-ot="${n}" aria-expanded="${abierto === n}" aria-label="Cambiar este plato">${SVG.otro}</button></div>${avisosCocina(e, i.fecha, i.tipo)}${abierto === n ? panel(i) : ''}</div>`).join('')}</div>`).join('');
+    const quedan = H.filter(i => !i.fijado && !i.libre).length;
+    $('#otra').disabled = !quedan; $('#otra').textContent = quedan && quedan < H.length ? 'Cambiar el resto' : 'Otra propuesta';
   };
-  $('#ac').onclick = e => {
-    if (hay && !confirm('Se sustituirá el menú guardado y se borrarán los cambios individuales de esa semana. ¿Seguir?')) return;
-    ocupado(e.target, async () => { await escribir(async () => guardarMenu(await semanaId(), prop)); aviso('Menú guardado'); semana(sem, {fresco: true}); });
+  const poner = (i, id) => { Object.assign(i, {meal_id: id, libre: !id, fijado: !!id}); abierto = null; pintar(); };
+  fija('propuesta', `<h1>Propuesta</h1><small>Fija con el candado lo que te guste y cambia lo demás. No se guarda hasta que aceptes.</small><div id="pl" style="display:grid;gap:10px"></div><div class="row fijo"><button class="sec" id="otra"></button><button id="ac">Aceptar menú</button></div><button class="txt" id="no" style="justify-content:center">Descartar la propuesta</button>`);
+  pintar();
+  $('#pl').onclick = e => {
+    const b = e.target.closest('button'), d = b?.dataset, i = H[abierto];
+    if (!b) return;
+    if (d.fi) { H[d.fi].fijado = !H[d.fi].fijado; pintar(); }
+    else if (d.ot) {
+      const n = +d.ot;
+      if (abierto === n) abierto = null; else { abierto = n; pag = 0; ops = alternativas(list, H[n], [...p.resto, ...H.filter(x => x !== H[n] && !x.libre)]); }
+      pintar();
+    }
+    else if (d.r) poner(i, list.find(m => String(m.id) === d.r).id);
+    else if ('mas' in d) { pag = pag + 3 < ops.length ? pag + 3 : 0; pintar(); }
+    else if ('libre' in d) poner(i, null);
   };
+  $('#pl').oninput = e => {
+    if (e.target.id !== 'bu') return;
+    const q = llana(e.target.value), i = H[abierto];
+    $('.resultados').innerHTML = q.length < 2 ? '' : list.filter(m => vale(m, i.tipo) && m.id !== i.meal_id && llana([m.nombre, ...m.meal_ingredients.map(x => x.nombre)].join(' ')).includes(q)).slice(0, 8).map(boton).join('') || '<small>Ninguna receta coincide.</small>';
+  };
+  $('#pl').onchange = e => {
+    if (e.target.id !== 'cj' || !e.target.value) return;
+    const i = H[abierto], j = H[e.target.value];
+    [i.meal_id, j.meal_id] = [j.meal_id, i.meal_id]; i.fijado = j.fijado = true; abierto = null;
+    pintar(); aviso('Platos intercambiados');
+  };
+  $('#no').onclick = () => { if (confirm('¿Descartar esta propuesta? El menú guardado no cambia.')) { pendiente = null; route(); } };
+  $('#otra').onclick = () => { abierto = null; rellenar(p); pintar(); aviso('Nueva propuesta'); };
+  // Solo se escribe lo que cambia respecto a lo guardado ahora mismo: así se conservan los cambios individuales de los platos que se mantienen
+  $('#ac').onclick = e => ocupado(e.target, async () => {
+    const guardado = await traerMenus(), ya = guardado.flatMap(w => w.menu_items), antes = i => ya.find(x => x.fecha === i.fecha && x.tipo === i.tipo);
+    if (pendiente !== p || vista !== 'propuesta') return;
+    const cambian = H.filter(i => { const a = antes(i); return !a || a.meal_id !== i.meal_id || !!a.fuera_de_casa !== !!i.libre; });
+    const pisados = cambian.filter(i => antes(i)?.meal_id).length;
+    if (pisados && !confirm(`Se ${pisados === 1 ? 'cambiará 1 plato ya guardado' : `cambiarán ${pisados} platos ya guardados`}, junto con los cambios individuales de esas comidas. El resto del menú no se toca. ¿Seguir?`)) return;
+    await escribir(async () => {
+      for (const l of new Set(cambian.map(i => lunes(i.fecha)))) await guardarMenu(guardado.find(w => w.semana === l)?.id || await idSemana(l), cambian.filter(i => lunes(i.fecha) === l));
+    });
+    pendiente = null; aviso('Menú guardado');
+    const destino = lunes(p.D[0]) === fechas(1)[0] ? '#semana=1' : '#semana';
+    location.hash === destino ? route() : location.hash = destino;
+  });
 }
 // Primero se guarda el menú nuevo encima del antiguo, en una sola operación: si falla, el antiguo sigue intacto.
 // Después se quitan los cambios individuales. Si eso falla, basta con volver a aceptar.
 async function guardarMenu(w, prop) {
+  if (!prop.length) return;
   const filas = prop.map(({fecha, tipo, meal_id, libre}) => ({menu_id: w, fecha, tipo, meal_id, fuera_de_casa: !!libre}));
   const g = ok(await db.from('menu_items').upsert(filas, {onConflict: 'menu_id,fecha,tipo'}).select('id, fecha, tipo'));
   const cambios = async () => ok(await db.from('menu_overrides').select('menu_item_id').in('menu_item_id', g.map(x => x.id)));
@@ -105,7 +218,8 @@ function pintarDia(d, f) {
       const nota = notaDe(d.notas, p.id, it, o);
       const sel = p.id !== id ? '' : `<select data-i="${it.id}"><option value="">Cambiar solo para mí…</option><option value="menu">Volver al menú común</option><option value="fuera">Fuera de casa…</option>${list.filter(x => vale(x, it.tipo)).map(x => `<option value="${x.id}">${esc(x.nombre)}</option>`).join('')}</select>`;
       return `<div class="card meal t-${it.tipo}"><div class="ico">${ICONOS[it.tipo]}</div><div><small>${label(it.tipo)}${o ? ' · cambiado' : ''}</small><b>${fuera ? (o ? 'Fuera de casa' : 'Libre') : esc(r?.nombre || 'Sin receta')}</b>${avisosCocina(enlaces, f, it.tipo)}${ings ? `<details><summary>Ingredientes</summary>${ings}</details>` : ''}${fuera ? '' : elaboracion(r)}${nota ? `<p class="nota">${esc(nota)}</p>` : ''}${sel}${p.id !== id ? '' : `<div data-n="${it.tipo}"><button class="txt">${nota ? 'Editar la nota' : fuera ? 'Escribir qué he comido' : 'Anotar un cambio'}</button></div>`}</div></div>`;
-    }).join('') : '<p class="muted">No hay menú para este día.</p><a class="btn" href="#semana">Ir a Semana</a>'));
+    }).join('') : '<p class="muted">No hay menú para este día.</p>' + (generable(f) ? '<button id="ge">Generar este día</button>' : '') + '<a class="btn sec" href="#semana">Ir a Semana</a>'));
+  if ($('#ge')) $('#ge').onclick = e => elegirDias({dias: [f]}, e.target);
   todos('[data-p]').forEach(b => b.onclick = () => { viendo = b.dataset.p; pintarDia(d, f); });
   todos('[data-n]').forEach(c => {
     const it = items.find(i => i.tipo === c.dataset.n), o = it.menu_overrides.find(x => x.user_id === id), fuera = platoDe(it, o) === 'fuera', nota = notaDe(d.notas, id, it, o);
