@@ -32,7 +32,19 @@ function pintarSemana(d, sem, F) {
   const estado = f => { const t = TIPOS.filter(t => items.some(i => i.fecha === f && i.tipo === t && i.meal_id)), faltan = TIPOS.filter(x => !t.includes(x) && !libre(f, x));
     return !t.length ? 'Sin menú' : !faltan.length ? '' : t.length <= 2 ? `Solo ${lista(t.map(label))}` : `Falta ${lista(faltan.map(label))}`; };
   main(`<h1>Semana</h1><div class="row"><a class="btn ${sem ? 'sec' : ''}" href="#semana">Esta semana</a><a class="btn ${sem ? '' : 'sec'}" href="#semana=1">La siguiente</a></div>${pendiente ? '<button class="sec" id="se">Seguir con la propuesta sin guardar</button>' : ''}<button id="g">Generar menú</button><small>Marca deporte y comidas libres. Toca un día para ver su menú.</small>${F.map(f =>
-    `<div class="card day"><a href="#dia=${f}">${bonita(f)} › ${estado(f) ? `<span class="estado">${estado(f)}</span>` : ''}</a><div class="chips">${chip(`data-s="${f}"`, d.sport.includes(f), '🏃 Deporte')}${['comida','cena'].map(t => chip(`data-l="${f}|${t}"`, libre(f, t), t === 'comida' ? 'Comida libre' : 'Cena libre')).join('')}</div></div>`).join('')}`);
+    `<div class="card day"><a href="#dia=${f}">${bonita(f)} › ${estado(f) ? `<span class="estado">${estado(f)}</span>` : ''}</a><div class="chips">${chip(`data-s="${f}"`, d.sport.includes(f), '🏃 Deporte')}${['comida','cena'].map(t => chip(`data-l="${f}|${t}"`, libre(f, t), t === 'comida' ? 'Comida libre' : 'Cena libre')).join('')}</div></div>`).join('')}${items.length ? '<div id="bz"><button class="txt peligro" id="bs">Borrar la semana</button></div>' : ''}`);
+  if ($('#bs')) $('#bs').onclick = () => {
+    const hoy = iso(new Date()), quedan = items.some(i => i.fecha >= hoy), pasados = items.some(i => i.fecha < hoy);
+    $('#bz').innerHTML = `<div class="card"><b>¿Borrar ${sem ? 'la semana siguiente' : 'esta semana'}?</b><small>Se quitan los platos, las comidas libres y los cambios individuales de los dos. Las recetas, el diario y los días de deporte se conservan. No se puede deshacer.</small>${quedan && pasados ? '<button class="mal" data-bs="hoy">Borrar desde hoy</button>' : ''}<button class="mal" data-bs="todo">Borrar toda la semana</button><button class="sec" id="bn">Cancelar</button></div>`;
+    $('#bz').scrollIntoView({block: 'center'});
+    $('#bn').onclick = () => pintarSemana(d, sem, F);
+    todos('[data-bs]').forEach(b => b.onclick = () => ocupado(b, async () => {
+      const desde = b.dataset.bs === 'hoy' ? hoy : F[0];
+      const n = (await escribir(async () => ok(await db.from('menu_items').delete().eq('menu_id', d.menu.id).gte('fecha', desde).select('id')))).length;
+      if (!n) throw Error('no se ha borrado nada. Puede que ya estuviera borrada.');
+      aviso('Semana borrada'); semana(sem, {fresco: true});
+    }, 'Borrando…'));
+  };
   todos('[data-s]').forEach(c => c.onchange = async () => {
     const on = c.checked, q = db.from('sport_days');
     c.disabled = true;
@@ -181,6 +193,8 @@ async function guardarMenu(w, prop) {
   if (!prop.length) return;
   const filas = prop.map(({fecha, tipo, meal_id, libre}) => ({menu_id: w, fecha, tipo, meal_id, fuera_de_casa: !!libre}));
   const g = ok(await db.from('menu_items').upsert(filas, {onConflict: 'menu_id,fecha,tipo'}).select('id, fecha, tipo'));
+  // Con un menú nuevo, la lista de la compra que se hubiera vaciado vuelve a llenarse
+  ok(await db.from('shopping_checks').delete().eq('semana', lunes(prop[0].fecha)).eq('unidad', VACIA));
   const cambios = async () => ok(await db.from('menu_overrides').select('menu_item_id').in('menu_item_id', g.map(x => x.id)));
   let quedan = await cambios();
   if (!quedan.length) return;

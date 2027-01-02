@@ -182,6 +182,8 @@ const BASICOS = /^(sal|azucar|edulcorante|stevia|sirope|pimienta|oregano|comino|
 const esBasico = clave => BASICOS.test(clave);
 const MANUAL = 'manual'; // unidad con la que se guarda en shopping_checks lo apuntado a mano para una semana
 
+const VACIA = 'vacia'; // unidad de la marca que indica que se ha vaciado la lista de esa semana
+
 // ---------- Dibujos ----------
 const DIBUJOS = [[/^(leche|crema) de coco|^coco/, '🥥'], [/^(leche|bebida)/, '🥛'], [/^semilla/, '🌻'], [/pizza/, '🍕'], [/cacahuete|fruto seco|anacardo|pistacho|almendra/, '🥜'], [/nuez|avellana|castana/, '🌰'], [/caldo|sopa/, '🥣'], [/fruto rojo|fresa|frambuesa/, '🍓'], [/arandano|mora\b/, '🫐'],
   [/platano/, '🍌'], [/^manzana verde/, '🍏'], [/manzana/, '🍎'], [/^pera\b/, '🍐'], [/kiwi/, '🥝'], [/mandarina|naranja|pomelo|caqui/, '🍊'], [/melocoton|nectarina|paraguayo|albaricoque|ciruela/, '🍑'], [/mango|papaya/, '🥭'], [/^pina\b/, '🍍'], [/sandia/, '🍉'], [/melon/, '🍈'], [/cereza/, '🍒'], [/\buva/, '🍇'], [/limon|^lima/, '🍋'], [/^fruta/, '🍎'],
@@ -213,8 +215,9 @@ function falta(x, c) {
   return out;
 }
 function filasCompra(d, dias) {
-  const fijos = [...(d.fijos || []).filter(p => p.activo), ...d.checks.filter(c => c.unidad === MANUAL).map(c => ({nombre: c.ingrediente, activo: true, manual: true}))];
-  const suma = items => sumar(items, recetas, d.people, d.sport).filter(x => !esBasico(x.nombre)), ultimo = dias.at(-1);
+  const vacia = d.checks.some(c => c.unidad === VACIA); // solo queda lo que se apunte a mano después
+  const fijos = [...(vacia ? [] : d.fijos || []).filter(p => p.activo), ...d.checks.filter(c => c.unidad === MANUAL).map(c => ({nombre: c.ingrediente, activo: true, manual: true}))];
+  const suma = items => vacia ? [] : sumar(items, recetas, d.people, d.sport).filter(x => !esBasico(x.nombre)), ultimo = dias.at(-1);
   const rows = suma(d.items.filter(i => dias.includes(i.fecha))), a = destinos(rows, fijos);
   const hasta = new Map(repartir(suma(d.items.filter(i => i.fecha <= ultimo)), a).map(x => [x.nombre, x.partes]));
   return conFijos(repartir(rows, a), fijos).map(x => ({...x, hasta: hasta.get(x.nombre) || {}, grupo: x.grupo || categoria(x.nombres[0], x.cat)}));
@@ -225,19 +228,33 @@ function pintarCompra(d, sem, F) {
   const suya = x => d.checks.find(c => c.ingrediente === x.nombre && c.unidad === '');
   // Las marcas de versiones anteriores iban por nombre y unidad: valen para el producto hasta que se vuelva a tocar
   const marca = x => { const c = suya(x); if (c) return c;
-    const l = d.checks.filter(c => c.unidad !== MANUAL && producto(c.ingrediente).clave === x.nombre); return l.length ? {comprado: l.some(c => c.comprado), en_casa: l.some(c => c.en_casa)} : null; };
+    const l = d.checks.filter(c => c.unidad !== MANUAL && c.unidad !== VACIA && producto(c.ingrediente).clave === x.nombre); return l.length ? {comprado: l.some(c => c.comprado), en_casa: l.some(c => c.en_casa)} : null; };
   const rows = filasCompra(d, dias).map(x => { const c = marca(x), f = falta(x, c), hay = Object.keys(f).length > 0; return {...x, falta: f, comprado: !!c?.comprado && !hay, en_casa: !!c?.en_casa}; });
   const pendientes = rows.filter(x => Object.keys(x.falta).length && !x.en_casa).length, hecho = x => x.comprado || x.en_casa;
   const cantidadDe = x => [enTexto(x.partes), x.sin && `${x.sin} ${x.sin === 1 ? 'ración' : 'raciones'}`, x.fijo].filter(Boolean).join(' + ');
   const ficha = x => { const n = rows.indexOf(x);
     return `<div class="pr" data-r="${n}"><button class="pr-b" data-c="${n}"><span class="emo" aria-hidden="true">${dibujo(x)}</span><b>${esc(x.mostrar)}</b><small>${Object.keys(x.falta).length ? `<span class="falta">Faltan ${esc(enTexto(x.falta))}</span>` : esc(cantidadDe(x))}${x.incluye ? `<br>Cuenta también para «${esc(x.incluye)}»` : ''}</small></button><button class="casa" data-e="${n}" aria-label="Ya hay en casa: ${esc(x.mostrar)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4zM10 20v-6h4v6"/></svg></button></div>`; };
-  const aMano = d.checks.filter(c => c.unidad === MANUAL), basicos = sumar(d.items.filter(i => dias.includes(i.fecha)), recetas, d.people, d.sport).filter(x => esBasico(x.nombre) && !rows.some(y => y.nombre === x.nombre));
+  const vacia = d.checks.some(c => c.unidad === VACIA), aMano = d.checks.filter(c => c.unidad === MANUAL), basicos = sumar(d.items.filter(i => dias.includes(i.fecha)), recetas, d.people, d.sport).filter(x => esBasico(x.nombre) && !rows.some(y => y.nombre === x.nombre));
   const grupos = [...GRUPOS, ...new Set(rows.map(x => x.grupo).filter(g => !GRUPOS.includes(g)))].filter(g => rows.some(x => x.grupo === g));
   main(`<h1>Compra</h1><div class="row"><a class="btn ${sem ? 'sec' : ''}" href="#compra">Esta semana</a><a class="btn ${sem ? '' : 'sec'}" href="#compra=1">La siguiente</a></div>
   ${rows.length ? `<div class="card avance"><div><b id="av"></b><small id="av2"></small></div><div class="barra"><i id="avb"></i></div><button class="tog" id="sf" aria-pressed="${soloFalta}">Ver solo lo que falta</button></div>` : ''}
   ${d.items.length ? `<details class="card" id="vd" ${verDias ? 'open' : ''}><summary>📅 Comprar para ${paraDias ? cuantos(dias.length, 'día', 'días') : 'toda la semana'}</summary><div style="display:grid;gap:10px;margin-top:12px"><div class="chips"><button class="tog" data-t="todo" aria-pressed="${!paraDias}">Toda la semana</button>${resto.length && resto.length < 7 ? `<button class="tog" data-t="resto" aria-pressed="${!!paraDias && dias.join() === resto.join()}">Desde hoy</button>` : ''}</div>${rejilla(F, f => !!paraDias && dias.includes(f), f => d.items.some(i => i.fecha === f && i.meal_id), () => false)}</div></details>` : ''}${pendientes ? `<p class="cambio">El menú ha cambiado o has elegido más días: ${pendientes === 1 ? 'falta cantidad de 1 producto ya comprado' : `falta cantidad de ${pendientes} productos ya comprados`}.</p>` : ''}${d.items.length ? '' : '<p class="muted">Genera y acepta el menú de esta semana para ver sus ingredientes.</p>'}
-  <div class="card"><b>Añadir a mano</b><div class="anadir"><input id="an" placeholder="Aceite, sal, servilletas…" maxlength="80" autocomplete="off" enterkeyhint="done"><button id="ab">Añadir</button></div>${aMano.length ? `<div class="chips">${aMano.map((c, n) => `<button class="tog" data-q="${n}" aria-label="Quitar ${esc(c.ingrediente)}">${esc(cap(c.ingrediente))} ✕</button>`).join('')}</div>` : ''}${basicos.length ? `<details><summary>Básicos que usan estas recetas</summary><small>No entran en la compra. Toca el que se haya acabado para añadirlo.</small><div class="chips" style="margin-top:8px">${basicos.map(x => `<button class="tog" data-b="${esc(x.mostrar)}">+ ${esc(x.mostrar)}</button>`).join('')}</div></details>` : ''}</div>
-  ${rows.length ? '<small>Toca un producto al echarlo al carro. Usa la casita si ya lo tienes en casa.</small>' : ''}${grupos.map((g, k) => `<section class="grupo" data-g="${k}" style="--c:${COLOR_GRUPO[g] || COLOR_GRUPO.Otros}"><h2><span aria-hidden="true">${DIBUJO_GRUPO[g] || '🛒'}</span> ${esc(g)} <small></small></h2><div class="prs">${rows.filter(x => x.grupo === g).map(ficha).join('')}</div></section>`).join('')}<a class="btn sec" href="#habituales">Productos habituales</a>`);
+  ${vacia ? '<div class="card"><b>Lista vaciada</b><small>Lo que añadas a mano saldrá aquí. Si aceptas un menú nuevo para esta semana, la lista vuelve a llenarse.</small><button class="sec" id="rl">Volver a cargarla desde el menú</button></div>' : ''}<div class="card"><b>Añadir a mano</b><div class="anadir"><input id="an" placeholder="Aceite, sal, servilletas…" maxlength="80" autocomplete="off" enterkeyhint="done"><button id="ab">Añadir</button></div>${aMano.length ? `<div class="chips">${aMano.map((c, n) => `<button class="tog" data-q="${n}" aria-label="Quitar ${esc(c.ingrediente)}">${esc(cap(c.ingrediente))} ✕</button>`).join('')}</div>` : ''}${basicos.length ? `<details><summary>Básicos que usan estas recetas</summary><small>No entran en la compra. Toca el que se haya acabado para añadirlo.</small><div class="chips" style="margin-top:8px">${basicos.map(x => `<button class="tog" data-b="${esc(x.mostrar)}">+ ${esc(x.mostrar)}</button>`).join('')}</div></details>` : ''}</div>
+  ${rows.length ? '<small>Toca un producto al echarlo al carro. Usa la casita si ya lo tienes en casa.</small>' : ''}${grupos.map((g, k) => `<section class="grupo" data-g="${k}" style="--c:${COLOR_GRUPO[g] || COLOR_GRUPO.Otros}"><h2><span aria-hidden="true">${DIBUJO_GRUPO[g] || '🛒'}</span> ${esc(g)} <small></small></h2><div class="prs">${rows.filter(x => x.grupo === g).map(ficha).join('')}</div></section>`).join('')}<a class="btn sec" href="#habituales">Productos habituales</a>${rows.length ? '<div id="bz"><button class="txt peligro" id="bl">Borrar la lista</button></div>' : ''}`);
+  const checks = () => db.from('shopping_checks');
+  const limpiar = (b, q, texto) => ocupado(b, async () => { await escribir(q); aviso(texto); scrollTo(0, 0); compra(sem, {fresco: true}); }, 'Un momento…');
+  if ($('#rl')) $('#rl').onclick = e => limpiar(e.target, async () => ok(await checks().delete().eq('semana', F[0]).eq('unidad', VACIA)), 'Lista cargada');
+  if ($('#bl')) $('#bl').onclick = () => {
+    $('#bz').innerHTML = `<div class="card"><b>¿Borrar la lista de ${sem ? 'la semana siguiente' : 'esta semana'}?</b><small>Se vacía para los dos, con lo marcado y lo añadido a mano. El menú y los productos habituales se conservan.</small><button class="mal" id="bv">Vaciar la lista</button>${rows.some(hecho) ? '<button class="sec" id="bd">Solo desmarcar todo</button>' : ''}<button class="sec" id="bn">Cancelar</button></div>`;
+    $('#bz').scrollIntoView({block: 'center'});
+    $('#bn').onclick = () => pintarCompra(d, sem, F);
+    $('#bv').onclick = e => limpiar(e.target, async () => {
+      const {error} = await checks().insert({semana: F[0], ingrediente: '*', unidad: VACIA, comprado: false, en_casa: false});
+      if (error && error.code !== '23505') throw error;
+      ok(await checks().delete().eq('semana', F[0]).neq('unidad', VACIA));
+    }, 'Lista vaciada');
+    if ($('#bd')) $('#bd').onclick = e => limpiar(e.target, async () => ok(await checks().delete().eq('semana', F[0]).neq('unidad', MANUAL).neq('unidad', VACIA)), 'Todo desmarcado');
+  };
   const elegir = dias => { verDias = true; paraDias = dias.length && dias.length < 7 ? {sem: F[0], dias: new Set(dias)} : null; const y = scrollY; pintarCompra(d, sem, F); scrollTo(0, y); };
   if ($('#vd')) $('#vd').ontoggle = e => verDias = e.target.open;
   todos('[data-t]').forEach(b => b.onclick = () => elegir(b.dataset.t === 'todo' ? [] : resto));
